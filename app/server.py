@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app import cleanup, projects
+from app import cleanup, projects, timing
 from app.recorder import Recorder, RecorderError, audio_path, list_mics
 from app.recorder import list_takes as takes_summary
 
@@ -195,6 +195,8 @@ def get_takes(project_id: str):
         takes = takes_summary(project_id)
         for section_id, take in takes.items():
             take["cleaned"] = cleanup.cleaned_info(project_id, section_id)  # None: missing or out of date
+            timed = timing.timing_info(project_id, section_id)  # None: missing or out of date
+            take["timing"] = timed and {"words_heard": timed["words_heard"], "words_total": timed["words_total"]}
         return takes
     except projects.ProjectError as err:
         raise user_error(err)
@@ -252,6 +254,27 @@ def get_cleaned_audio(project_id: str, section_id: str):
     if not path.exists():
         raise HTTPException(status_code=404, detail="This section hasn't been cleaned yet.")
     return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# ---------- Word timing (M4) ----------
+
+@app.post("/api/projects/{project_id}/timing/{section_id}")
+def time_section(project_id: str, section_id: str):
+    """When each script word is said in this section's take (timed now, or reused if up to date).
+    Cleans the take first if needed. Takes a few seconds; the very first time also loads the model."""
+    try:
+        return timing.ensure_timed(project_id, section_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.get("/api/projects/{project_id}/words")
+def get_video_words(project_id: str):
+    """Every word of the whole video, with times, in section order (sections not timed yet are listed as missing)."""
+    try:
+        return timing.video_words(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
 
 
 # Serve the web pages. This line must come after the /api routes above.

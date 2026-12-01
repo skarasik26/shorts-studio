@@ -8,3 +8,6 @@ output/
 *.mp4
 *.wav
 *.webm
+# Speech models live in ~/Library/Application Support/Shorts Studio/models, never here. Just in case:
+models/
+*.bin

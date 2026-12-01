@@ -3,6 +3,8 @@
 // your chosen speed, and shows the mic level. The highlight is only a reading aid: caption timing
 // comes from your recorded voice later (M4), so nothing about the scroll is sent to Python.
 // Each saved take is then cleaned by Python (M3), and the player can switch Before / After.
+// Then Python times every word from your voice (M4). The "Timing check" lights up the script's words
+// as the After version plays, and clicking a word plays from there.
 // It uses helpers from app.js: $, el, api, showError, project, takes, loadTakes, formatDuration.
 
 let recSectionId = null;   // the section shown in the teleprompter
@@ -14,6 +16,10 @@ let savedMic = null;       // the microphone picked last time (null: the Mac's d
 let listenTo = "after";    // which version the player plays: "before" (as recorded) or "after" (cleaned)
 const cleaning = new Set();  // sections being cleaned right now
 const cleanFailed = {};      // section id → the take that couldn't be cleaned, so it isn't retried in a loop
+const timings = {};          // section id → { key, info }: the word times Python measured (M4)
+const timingBusy = new Set();  // sections being timed right now
+const timingFailed = {};     // section id → the key that couldn't be timed, so it isn't retried in a loop
+let playbackFrame = 0;       // the pending animation frame of the Timing check highlight
 
 // The auto-scroll ("pacer"). `pos` counts words read so far, with a fraction: 3.5 means halfway
 // through the 4th word. Each animation frame adds (time passed × words per minute).
@@ -189,7 +195,8 @@ function renderRecorder() {
     pacer.lineStarts.push(pacer.words.length);
     text.split(/\s+/).forEach((word, i) => {
       if (i > 0) row.append(" ");
-      const span = el("span", { className: "word", textContent: word });
+      const index = pacer.words.length;
+      const span = el("span", { className: "word", textContent: word, onclick: () => playFromWord(index) });
       row.append(span);
       pacer.words.push({ el: span, line: lineIndex });
     });
@@ -246,8 +253,11 @@ function showTake(section, take) {
       : "Cleaning up the audio…";
   }
 
+  showTiming(section, cleaned, Boolean(playAfter));
+
   // ?v= changes whenever the file does, so the player never plays a remembered old version.
   const base = `/api/projects/${encodeURIComponent(project.id)}`;
+  $("take-player").dataset.after = playAfter ? "yes" : "";
   setPlayerSource(section.id, playAfter
     ? `${base}/cleaned/${section.id}.wav?v=${encodeURIComponent(cleaned.cleaned + cleaned.shorten_pauses)}`
     : `${base}/audio/${section.id}.wav?v=${encodeURIComponent(take.recorded)}`);
@@ -310,6 +320,129 @@ async function saveShortenPauses(on) {
     showError("Couldn't save the setting: " + err.message);
   }
 }
+
+// ---------- Timing check (M4): words lit up in time with your voice ----------
+
+// The saved timing belongs to one cleaned version and one version of the script lines.
+function timingKey(section, cleaned) {
+  return cleaned ? cleaned.cleaned + "|" + JSON.stringify(scriptLines(section)) : null;
+}
+
+// The word times for this section, if they're up to date and fit the words on screen.
+function currentTiming(section) {
+  const take = section && takes[section.id];
+  const key = take && timingKey(section, take.cleaned);
+  const saved = key && timings[section.id];
+  if (!saved || saved.key !== key || saved.info.words.length !== pacer.words.length) return null;
+  return saved.info;
+}
+
+function showTiming(section, cleaned, playingAfter) {
+  const key = timingKey(section, cleaned);
+  const info = currentTiming(section);
+  const failed = key && timingFailed[section.id] === key;
+  if (key && !info && !failed && !timingBusy.has(section.id)) timeSection(section, key);
+
+  // Mark the words Whisper didn't clearly hear: their times are estimates.
+  pacer.words.forEach((w, i) => {
+    const word = info && info.words[i];
+    w.el.classList.toggle("guessed", Boolean(word && !word.heard));
+    w.el.title = !word ? "" : !word.heard ? "Not clearly heard: this time is an estimate"
+      : word.heard_as ? `Heard as “${word.heard_as}”` : "";
+  });
+  $("prompter").classList.toggle("timing", Boolean(info));
+
+  let text = "";
+  if (info) {
+    const guessed = info.words_total - info.words_heard;
+    text = `Timing check: ${info.words_heard} of ${info.words_total} words heard` +
+      (guessed ? ` (dotted words are estimated)` : "") +
+      (playingAfter ? ". Press play, or click any word to play from there." :
+        ". The words light up while the After version plays; click any word to hear it.");
+  } else if (failed) {
+    text = "The words couldn't be timed (see the message above). Try recording it again.";
+  } else if (key) {
+    text = "Timing the words from your voice… (the first time after launching takes a little longer)";
+  }
+  $("timing-details").textContent = text;
+  drawPlayback();
+}
+
+async function timeSection(section, key) {
+  timingBusy.add(section.id);
+  try {
+    const info = await api("POST", `/api/projects/${encodeURIComponent(project.id)}/timing/${section.id}`);
+    timings[section.id] = { key, info };
+  } catch (err) {
+    timingFailed[section.id] = key;
+    showError("Couldn't time the words: " + err.message);
+  } finally {
+    timingBusy.delete(section.id);
+  }
+  if (section.id === recSectionId && recState === "idle" && !$("record-view").hidden) renderRecorder();
+}
+
+// Click a word: play the After version from just before that word.
+function playFromWord(index) {
+  if (recState !== "idle") return;
+  const section = recSection();
+  const info = currentTiming(section);
+  if (!info) return;
+  const player = $("take-player");
+  const play = () => {
+    player.currentTime = Math.max(0, info.words[index].start - 0.05);
+    player.play().catch(() => {});
+  };
+  if (player.dataset.after !== "yes") {
+    // Switch to After first (the word times belong to the cleaned audio), then jump once it's loaded.
+    player.pause();
+    player.dataset.section = "";  // start fresh rather than carrying on from the Before position
+    chooseVersion("after");
+    player.addEventListener("loadedmetadata", play, { once: true });
+  } else if (player.readyState >= 1) {
+    play();
+  } else {
+    player.addEventListener("loadedmetadata", play, { once: true });
+  }
+}
+
+// Light up the word being said at the player's current moment (only for the After version).
+function drawPlayback() {
+  const player = $("take-player");
+  const section = recSection();
+  const info = recState === "idle" && player.dataset.after === "yes" &&
+    player.dataset.section === recSectionId ? currentTiming(section) : null;
+  const t = player.currentTime;
+  const started = info && (t > 0 || !player.paused);
+  // The word being said: the last one that has started. It stays lit through short pauses, until the next word.
+  let now = -1;
+  if (started) {
+    info.words.forEach((w, i) => { if (w.start <= t) now = i; });
+    if (now >= 0 && now === info.words.length - 1 && t > info.words[now].end + 0.5) now = info.words.length;
+  }
+  pacer.words.forEach((w, i) => {
+    w.el.classList.toggle("spoken", Boolean(started) && i < now);
+    w.el.classList.toggle("speaking", Boolean(started) && i === now);
+  });
+  const line = started && now >= 0 && now < pacer.words.length ? pacer.words[now].line : -1;
+  const rows = $("prompter").querySelectorAll(".prompter-line");
+  rows.forEach((row, i) => {
+    if (recState !== "idle") return;
+    row.classList.toggle("current", i === line);
+  });
+  if (line >= 0 && line !== drawPlayback.line && rows[line]) rows[line].scrollIntoView({ behavior: "smooth", block: "center" });
+  drawPlayback.line = line;
+}
+
+function playbackLoop() {
+  drawPlayback();
+  playbackFrame = $("take-player").paused ? 0 : requestAnimationFrame(playbackLoop);
+}
+
+$("take-player").addEventListener("play", () => { cancelAnimationFrame(playbackFrame); playbackLoop(); });
+$("take-player").addEventListener("pause", drawPlayback);
+$("take-player").addEventListener("seeked", drawPlayback);
+$("take-player").addEventListener("emptied", drawPlayback);
 
 // 15400 ms → "0:15.4"
 function formatSeconds(ms) {
@@ -454,6 +587,10 @@ function setRecState(state) {
   $("shorten-pauses").disabled = state !== "idle";
   document.body.classList.toggle("is-recording", state === "recording");
   if (state !== "recording") stopPacer();
+  if (state !== "idle") {  // the Timing check is only for listening back, never while recording
+    $("prompter").classList.remove("timing");
+    pacer.words.forEach((w) => w.el.classList.remove("spoken", "speaking"));
+  }
   renderSectionList();
   showPosition();
 }

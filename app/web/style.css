@@ -205,3 +205,14 @@ kbd {
 .cleanup-details { flex-basis: 100%; font-variant-numeric: tabular-nums; color: var(--muted); }
 .check { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; cursor: pointer; }
 .rec-sidebar small { display: block; font-size: .78rem; line-height: 1.35; }
+
+/* M4: Timing check. After a take, the script above lights up word by word as the "After" version
+   plays, using the times measured from your voice. Click a word to play from there. */
+.timing-details { flex-basis: 100%; color: var(--muted); }
+.prompter.timing .word { cursor: pointer; border-radius: 6px; }
+.prompter.timing .word:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.prompter.timing .prompter-line.current { opacity: 1; }
+.prompter.timing .word.spoken { opacity: .45; }
+.prompter.timing .word.speaking { color: var(--accent); }
+/* A word Whisper didn't clearly hear: its time is an estimate. */
+.prompter.timing .word.guessed { text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 6px; }

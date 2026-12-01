@@ -14,5 +14,9 @@ soundfile>=0.14,<0.15
 # Fast number arrays for audio samples; soundfile needs it too (BSD-3)
 numpy>=2.5,<3
 
+# Speech-to-text with a time for each word, for caption timing (MIT). Its "small.en" model (MIT, ~460 MB)
+# downloads once to ~/Library/Application Support/Shorts Studio/models, outside this folder.
+faster-whisper>=1.2.1,<2
+
 # Automated tests (MIT)
 pytest>=9,<10
