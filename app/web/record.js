@@ -2,6 +2,7 @@
 // Python does the real recording. This page shows the script, moves the word highlight along at
 // your chosen speed, and shows the mic level. The highlight is only a reading aid: caption timing
 // comes from your recorded voice later (M4), so nothing about the scroll is sent to Python.
+// Each saved take is then cleaned by Python (M3), and the player can switch Before / After.
 // It uses helpers from app.js: $, el, api, showError, project, takes, loadTakes, formatDuration.
 
 let recSectionId = null;   // the section shown in the teleprompter
@@ -10,6 +11,9 @@ let statusTimer = null;    // asks Python for the mic level several times a seco
 let countdownTimer = null;
 let micOpenedAt = 0;
 let savedMic = null;       // the microphone picked last time (null: the Mac's default)
+let listenTo = "after";    // which version the player plays: "before" (as recorded) or "after" (cleaned)
+const cleaning = new Set();  // sections being cleaned right now
+const cleanFailed = {};      // section id → the take that couldn't be cleaned, so it isn't retried in a loop
 
 // The auto-scroll ("pacer"). `pos` counts words read so far, with a fraction: 3.5 means halfway
 // through the 4th word. Each animation frame adds (time passed × words per minute).
@@ -47,6 +51,7 @@ async function showRecorder() {
   const firstToDo = project.sections.find((s) => !takes[s.id]) || project.sections[0];
   recSectionId = firstToDo ? firstToDo.id : null;
   await loadSettings();
+  await loadProjectSettings();
   setRecState("idle");
   renderRecorder();
   await setUpMics();
@@ -206,15 +211,114 @@ function renderRecorder() {
 
   $("take-info").hidden = !take;
   if (take) {
-    const player = $("take-player");
-    const src = `/api/projects/${encodeURIComponent(project.id)}/audio/${section.id}.wav?v=${encodeURIComponent(take.recorded)}`;
-    if (player.getAttribute("src") !== src) player.src = src;  // ?v= makes a redo load the new take
-    let details = `Recorded ✓ · ${formatDuration(take.duration_ms)}`;
-    if (take.script_changed) details += " · the script changed since, so redo it";
-    $("take-details").textContent = details;
+    showTake(section, take);
   } else {
     $("take-player").removeAttribute("src");
   }
+}
+
+// ---------- The recorded take: Before / After, and its cleanup (M3) ----------
+
+function showTake(section, take) {
+  let details = `Recorded ✓ · ${formatDuration(take.duration_ms)}`;
+  if (take.script_changed) details += " · the script changed since, so redo it";
+  $("take-details").textContent = details;
+
+  // `take.cleaned` is null when there's no cleaned version yet, or it's out of date
+  // (a new take, or the "Shorten long pauses" setting changed). Then make one now.
+  const cleaned = take.cleaned;
+  const failed = cleanFailed[section.id] === take.recorded;
+  if (!cleaned && !failed && !cleaning.has(section.id)) cleanSection(section.id);
+
+  const playAfter = listenTo === "after" && cleaned;
+  $("before-btn").classList.toggle("on", !playAfter);
+  $("after-btn").classList.toggle("on", Boolean(playAfter));
+  $("after-btn").disabled = !cleaned;
+  if (cleaned) {
+    const shortened = cleaned.pauses_shortened;
+    $("cleanup-details").textContent =
+      `Length ${formatSeconds(cleaned.original_ms)} → ${formatSeconds(cleaned.cleaned_ms)}` +
+      ` · Loudness ${formatLufs(cleaned.loudness_before)} → ${formatLufs(cleaned.loudness_after)} LUFS (videos aim for −14)` +
+      (shortened ? ` · ${shortened} long pause${shortened > 1 ? "s" : ""} shortened` : "");
+  } else {
+    $("cleanup-details").textContent = failed
+      ? "This take couldn't be cleaned (see the message above). Try recording it again."
+      : "Cleaning up the audio…";
+  }
+
+  // ?v= changes whenever the file does, so the player never plays a remembered old version.
+  const base = `/api/projects/${encodeURIComponent(project.id)}`;
+  setPlayerSource(section.id, playAfter
+    ? `${base}/cleaned/${section.id}.wav?v=${encodeURIComponent(cleaned.cleaned + cleaned.shorten_pauses)}`
+    : `${base}/audio/${section.id}.wav?v=${encodeURIComponent(take.recorded)}`);
+}
+
+function setPlayerSource(sectionId, src) {
+  const player = $("take-player");
+  if (player.getAttribute("src") === src) return;
+  // Switching Before ↔ After on the same section carries on from about the same moment, so you can compare.
+  const sameSection = player.dataset.section === sectionId;
+  const at = sameSection ? player.currentTime : 0;
+  const wasPlaying = sameSection && !player.paused;
+  player.dataset.section = sectionId;
+  player.src = src;
+  if (at || wasPlaying) {
+    player.addEventListener("loadedmetadata", () => {
+      player.currentTime = Math.min(at, player.duration || at);
+      if (wasPlaying) player.play().catch(() => {});
+    }, { once: true });
+  }
+}
+
+function chooseVersion(which) {
+  listenTo = which;
+  const section = recSection();
+  if (section && takes[section.id]) showTake(section, takes[section.id]);
+}
+
+async function cleanSection(sectionId) {
+  cleaning.add(sectionId);
+  try {
+    const info = await api("POST", `/api/projects/${encodeURIComponent(project.id)}/cleanup/${sectionId}`);
+    const take = takes[sectionId];
+    if (take && info.source_recorded === take.recorded) take.cleaned = info;  // ignore it if a newer take came in meanwhile
+  } catch (err) {
+    if (takes[sectionId]) cleanFailed[sectionId] = takes[sectionId].recorded;
+    showError("Couldn't clean the audio: " + err.message);
+  } finally {
+    cleaning.delete(sectionId);
+  }
+  if (sectionId === recSectionId && recState === "idle" && !$("record-view").hidden) renderRecorder();
+}
+
+async function loadProjectSettings() {
+  try {
+    const settings = await api("GET", `/api/projects/${encodeURIComponent(project.id)}/settings`);
+    $("shorten-pauses").checked = settings.shorten_pauses;
+  } catch (err) {
+    showError("Couldn't load this project's settings: " + err.message);
+  }
+}
+
+async function saveShortenPauses(on) {
+  try {
+    await api("PUT", `/api/projects/${encodeURIComponent(project.id)}/settings`, { shorten_pauses: on });
+    await loadTakes();  // cleaned versions made with the old setting now count as out of date...
+    renderRecorder();   // ...so the section on screen is cleaned again right away (others when you open them)
+  } catch (err) {
+    $("shorten-pauses").checked = !on;
+    showError("Couldn't save the setting: " + err.message);
+  }
+}
+
+// 15400 ms → "0:15.4"
+function formatSeconds(ms) {
+  const tenths = Math.round(ms / 100);
+  return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
+}
+
+function formatLufs(value) {
+  return value.toFixed(1).replace("-", "−");
 }
 
 function renderSectionList() {
@@ -347,6 +451,7 @@ function setRecState(state) {
   $("countdown").hidden = state !== "countdown";
   $("rec-back-btn").disabled = state === "recording";
   $("mic-select").disabled = state !== "idle";
+  $("shorten-pauses").disabled = state !== "idle";
   document.body.classList.toggle("is-recording", state === "recording");
   if (state !== "recording") stopPacer();
   renderSectionList();
@@ -359,6 +464,7 @@ function startCountdown() {
   const section = recSection();
   if (!section || !scriptLines(section).length) return;
   $("take-player").pause();
+  $("take-player").dataset.section = "";  // the new take starts playing from its beginning
   document.activeElement.blur();  // so Space doesn't also "click" a focused button
   setRecState("countdown");
   let n = 3;
@@ -453,6 +559,9 @@ onClick("back-word-btn", () => nudgeWord(-1));
 onClick("fwd-word-btn", () => nudgeWord(+1));
 onClick("stop-rec-btn", stopTake);
 onClick("cancel-rec-btn", cancelTake);
+onClick("before-btn", () => chooseVersion("before"));
+onClick("after-btn", () => chooseVersion("after"));
+$("shorten-pauses").onchange = (e) => { e.target.blur(); saveShortenPauses(e.target.checked); };
 $("mic-select").onchange = (e) => openMic(e.target.value);
 $("wpm-slider").oninput = (e) => setSpeed(e.target.value);       // changes the pace at once, even mid-take
 $("wpm-slider").onchange = (e) => { e.target.blur(); saveSpeed(); };  // saved when you let go

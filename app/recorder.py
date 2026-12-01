@@ -37,20 +37,20 @@ class RecorderError(projects.ProjectError):
 # ---------- Where takes are stored ----------
 
 def audio_path(project_id: str, section_id: str) -> Path:
-    return _section_file(project_id, section_id, "audio", ".wav")
+    return section_file(project_id, section_id, "audio", ".wav")
 
 
 def take_info_path(project_id: str, section_id: str) -> Path:
-    return _section_file(project_id, section_id, "takes", ".json")
+    return section_file(project_id, section_id, "takes", ".json")
 
 
 def old_timing_path(project_id: str, section_id: str) -> Path:
     """Where the first version of M2 kept a take's details (with keypress line times).
     Still read, so takes recorded back then keep their "recorded ✓" marker."""
-    return _section_file(project_id, section_id, "timing", ".json")
+    return section_file(project_id, section_id, "timing", ".json")
 
 
-def _section_file(project_id: str, section_id: str, folder: str, suffix: str) -> Path:
+def section_file(project_id: str, section_id: str, folder: str, suffix: str) -> Path:
     if not projects.SAFE_ID.match(section_id or ""):
         raise RecorderError(f"Not a valid section id: {section_id!r}")
     return projects.project_folder(project_id) / folder / (section_id + suffix)

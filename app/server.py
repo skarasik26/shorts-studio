@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app import projects
+from app import cleanup, projects
 from app.recorder import Recorder, RecorderError, audio_path, list_mics
 from app.recorder import list_takes as takes_summary
 
@@ -192,7 +192,10 @@ def cancel_take():
 @app.get("/api/projects/{project_id}/takes")
 def get_takes(project_id: str):
     try:
-        return takes_summary(project_id)
+        takes = takes_summary(project_id)
+        for section_id, take in takes.items():
+            take["cleaned"] = cleanup.cleaned_info(project_id, section_id)  # None: missing or out of date
+        return takes
     except projects.ProjectError as err:
         raise user_error(err)
 
@@ -206,6 +209,48 @@ def get_take_audio(project_id: str, section_id: str):
     if not path.exists():
         raise HTTPException(status_code=404, detail="This section hasn't been recorded yet.")
     # no-store: after a redo, the page must play the new take, never a remembered old one
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# ---------- Audio cleanup (M3) ----------
+
+class ProjectSettingsEdit(BaseModel):
+    shorten_pauses: bool
+
+
+@app.get("/api/projects/{project_id}/settings")
+def get_project_settings(project_id: str):
+    try:
+        return projects.get_project_settings(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.put("/api/projects/{project_id}/settings")
+def save_project_settings(project_id: str, body: ProjectSettingsEdit):
+    try:
+        return projects.update_project_settings(project_id, **body.model_dump())
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.post("/api/projects/{project_id}/cleanup/{section_id}")
+def clean_section(project_id: str, section_id: str):
+    """Make the cleaned version of one section (or reuse it if it's already up to date)."""
+    try:
+        return cleanup.ensure_cleaned(project_id, section_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.get("/api/projects/{project_id}/cleaned/{section_id}.wav")
+def get_cleaned_audio(project_id: str, section_id: str):
+    try:
+        path = cleanup.cleaned_audio_path(project_id, section_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="This section hasn't been cleaned yet.")
     return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 

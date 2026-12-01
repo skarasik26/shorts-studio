@@ -5,7 +5,8 @@ Each project is a folder inside `projects/`, holding a `project.json` file:
     projects/
       my-first-video/
         project.json      the name, the template it started from, and the sections
-        audio/, takes/    recordings (M2); later words/, export/
+        audio/, takes/    recordings (M2)
+        cleaned/          cleaned-up recordings (M3); later words/, export/
 
 A section looks like {"id": "s-1a2b3c4d", "name": "Hook", "lines": ["...", "..."], "visual": null}.
 The `id` never changes, even when the section is renamed or moved, so recordings filed under it
@@ -224,3 +225,31 @@ def set_teleprompter_wpm(wpm: int) -> dict:
 def set_mic(name: str | None) -> None:
     """Remember the microphone you picked, so the teleprompter opens it again next time."""
     update_state(mic=name)
+
+
+# ---------- Per-project settings (stored inside that project's project.json) ----------
+
+PROJECT_SETTINGS_DEFAULTS = {
+    "shorten_pauses": True,  # cleanup cuts pauses over ~0.7 s down to ~0.3 s (M3)
+}
+
+
+def get_project_settings(project_id: str) -> dict:
+    saved = load_project(project_id).get("settings")
+    saved = saved if isinstance(saved, dict) else {}
+    settings = dict(PROJECT_SETTINGS_DEFAULTS)
+    for key, default in PROJECT_SETTINGS_DEFAULTS.items():
+        if isinstance(saved.get(key), type(default)):  # ignore a missing or wrong-type value
+            settings[key] = saved[key]
+    return settings
+
+
+def update_project_settings(project_id: str, **changes) -> dict:
+    """Change some of a project's settings and keep the rest. Returns all of them."""
+    for key in changes:
+        if key not in PROJECT_SETTINGS_DEFAULTS:
+            raise ProjectError(f"Unknown project setting: {key}")
+    project = load_project(project_id)
+    project["settings"] = {**get_project_settings(project_id), **changes}
+    write_json(project_folder(project_id) / "project.json", project)
+    return project["settings"]

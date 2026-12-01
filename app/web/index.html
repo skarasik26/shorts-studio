@@ -64,6 +64,12 @@
       <aside class="rec-sidebar">
         <p class="field-label">Sections</p>
         <ol id="rec-section-list" class="rec-section-list"></ol>
+        <p class="field-label">Cleanup</p>
+        <label class="check" title="Pauses longer than 0.7 s are cut down to 0.3 s in the cleaned audio. Saved for this project.">
+          <input id="shorten-pauses" type="checkbox" checked>
+          <span>Shorten long pauses</span>
+        </label>
+        <small class="muted">Pauses over 0.7 s become 0.3 s. Your original recording is never changed.</small>
       </aside>
       <main class="rec-main">
         <p id="mic-warning" class="warning" hidden></p>
@@ -81,8 +87,13 @@
             <button id="start-rec-btn" class="record-button">● Record</button>
             <button id="next-section-btn" hidden>Next section →</button>
             <div id="take-info" class="take-info" hidden>
+              <div class="ab-toggle" role="group" aria-label="Which version to play">
+                <button id="before-btn" title="Your recording exactly as it was made">Before</button>
+                <button id="after-btn" title="Cleaned: less hum and hiss, even loudness, tidied pauses">After</button>
+              </div>
               <audio id="take-player" controls preload="auto"></audio>
               <small id="take-details" class="muted"></small>
+              <small id="cleanup-details" class="cleanup-details"></small>
             </div>
           </div>
           <div id="controls-recording" hidden>

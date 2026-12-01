@@ -68,7 +68,7 @@ Checks on this Mac: Apple Silicon, macOS 26, Python 3.12, Homebrew ffmpeg 9.1.
 ┌───────────────▼─────────────── Python backend (FastAPI) ┐
 │ projects.py  save/load project folders (JSON + WAVs)    │
 │ recorder.py  mic → WAV, plus which script it was read from│
-│ cleanup.py   ffmpeg filter chain → cleaned WAV          │
+│ cleanup.py   ffmpeg filters + numpy silence → cleaned WAV│
 │ timing.py    faster-whisper words → matched to script   │
 │ music.py     generate track or pick from music/; ducking│
 │ render.py    Pillow frames → ffmpeg → final MP4         │
@@ -91,12 +91,17 @@ How the pieces connect:
    `audio/<section>.wav` and `takes/<section>.json` (length, date, and the exact script lines it was
    read from, to spot later script edits). Redo overwrites only that section.
    There's a mic level meter and playback.
-3. **Cleanup**: ffmpeg chain: highpass 80 Hz → afftdn → deesser → gentle acompressor →
-   trim leading/trailing silence → shorten long pauses inside the take (ffmpeg `silenceremove`:
-   any pause over ~0.7 s is cut down to ~0.3 s, so pausing the teleprompter or stumbling doesn't
-   leave dead air). Pause-shortening is on by default with an on/off setting saved per project.
-   Loudness is normalized once over the joined voice track
-   (two-pass loudnorm, target −14 LUFS, which suits TikTok/YouTube).
+3. **Cleanup** (`cleanup.py`; the original take is never changed, the result goes to `cleaned/<section>.wav`):
+   level the take to a known volume → ffmpeg chain: highpass 80 Hz (twice, for a steeper cut) → afftdn
+   (told this take's measured noise level, which removes far more hiss than letting it guess) → deesser →
+   gentle acompressor → trim leading/trailing silence → shorten long pauses inside the take (any pause
+   over 0.7 s is cut down to 0.3 s, so pausing the teleprompter or stumbling doesn't leave dead air).
+   Silence trimming and pause-shortening are done in Python with numpy, with a "voice vs. noise" line
+   measured from each take: ffmpeg's `silenceremove` kept the wrong amounts of silence on ffmpeg 9.1.
+   Pause-shortening is on by default with an on/off setting saved per project.
+   Loudness: each section is brought to −14 LUFS (suits TikTok/YouTube) by gain + a peak limiter,
+   measured and corrected up to 3 times (two-pass loudnorm landed ~1 LU low on speech). So sections
+   already match; the joined voice track can be checked again at render time.
    Word timing (step 4) runs on the cleaned audio, so captions match the shortened pauses.
 4. **Timing**: faster-whisper (`small.en` model, downloaded once) transcribes each section with word timestamps.
    Caption timing comes only from your actual voice, never from the teleprompter scroll.
