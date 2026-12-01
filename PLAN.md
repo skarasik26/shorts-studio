@@ -85,7 +85,8 @@ How the pieces connect:
    shows the script large and highlights it word by word at a steady pace, set with a speed slider
    (words per minute, default 150, remembered between sessions in `projects/_app_state.json`).
    Space pauses/resumes the scroll (the recording keeps running), ←/→ nudge it one word and ↑/↓ one
-   line if you get ahead or behind, Enter stops and saves. The scroll is only a reading aid: it is
+   line if you get ahead or behind, Enter stops and saves. One second after the highlight
+   passes the last word, the take stops and saves by itself (Space at the end holds it open). The scroll is only a reading aid: it is
    **not** used for caption timing (that comes from your voice in step 4). Python saves
    `audio/<section>.wav` and `takes/<section>.json` (length, date, and the exact script lines it was
    read from, to spot later script edits). Redo overwrites only that section.
@@ -158,7 +159,7 @@ check captions against text we already know without you recording anything.
 **M2: Teleprompter recording** (revised before M3: auto-paced instead of keypress-driven)
 - Build: mic picker, level meter, countdown, word-by-word highlight that moves at a steady pace,
   a words-per-minute speed slider (default 150, remembered between sessions), Space to pause/resume
-  the scroll, ←/→ (one word) and ↑/↓ (one line) to nudge it, playback, Redo section, and a
+  the scroll, ←/→ (one word) and ↑/↓ (one line) to nudge it, auto-stop 1 s after the last word (0.25 s cut off the last word), playback, Redo section, and a
   "recorded ✓" marker per section.
 - Done when: you record the Hook, hear it back, redo it, and the redo replaces the old take.
   The highlight moves on its own at the speed you set; pause and nudge work; after quitting and

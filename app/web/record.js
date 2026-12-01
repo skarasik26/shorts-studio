@@ -22,7 +22,12 @@ const pacer = {
   lastTick: 0,     // when the previous animation frame ran (ms)
   frame: 0,        // the pending animation frame, so it can be cancelled
   shown: null,     // the word index currently drawn, to skip redrawing when nothing changed
+  endedAt: null,   // when the highlight passed the last word (for the auto-stop)
 };
+// How long to keep recording after the highlight passes the last word. You read a little behind the
+// highlight, so this must cover your last word. 0.25 s cut it off; the extra silence costs nothing
+// because cleanup (M3) trims silence at the end of every take.
+const AUTO_STOP_DELAY_MS = 1000;
 
 function recSection() {
   return project.sections.find((s) => s.id === recSectionId);
@@ -232,6 +237,7 @@ function startPacer() {
   pacer.pos = 0;
   pacer.paused = false;
   pacer.shown = null;
+  pacer.endedAt = null;
   pacer.lastTick = performance.now();
   cancelAnimationFrame(pacer.frame);
   pacer.frame = requestAnimationFrame(tickPacer);
@@ -253,6 +259,15 @@ function tickPacer(now) {
     pacer.pos = Math.min(pacer.words.length, pacer.pos + passedMs * wpm / 60000);
   }
   showPosition();
+
+  // Past the last word: wait a moment so your last word isn't cut off, then stop and save.
+  // Pausing (Space) or nudging back (←/↑) during that moment cancels the auto-stop.
+  const atEnd = pacer.pos >= pacer.words.length && !pacer.paused;
+  pacer.endedAt = atEnd ? (pacer.endedAt ?? now) : null;
+  if (atEnd && now - pacer.endedAt >= AUTO_STOP_DELAY_MS) {
+    stopTake();
+    return;
+  }
   pacer.frame = requestAnimationFrame(tickPacer);
 }
 
@@ -308,8 +323,10 @@ function showPosition() {
 
   // Badge: paused, or reached the end.
   const badge = $("pace-badge");
-  if (recording && now >= total) {
-    badge.textContent = "End of section · press Enter to save";
+  if (recording && now >= total && pacer.paused) {
+    badge.textContent = "End of section · held open · Enter to save";
+  } else if (recording && now >= total) {
+    badge.textContent = "End of section · saving…";
   } else if (recording && pacer.paused) {
     badge.textContent = "Paused · Space to resume";
   } else {
