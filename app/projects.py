@@ -1,0 +1,191 @@
+"""Saving and loading projects.
+
+Each project is a folder inside `projects/`, holding a `project.json` file:
+
+    projects/
+      my-first-video/
+        project.json      the name, the template it started from, and the sections
+        (later: audio/, timing/, export/)
+
+A section looks like {"id": "s-1a2b3c4d", "name": "Hook", "lines": ["...", "..."], "visual": null}.
+The `id` never changes, even when the section is renamed or moved, so recordings filed under it
+(from M2 on) always stay with the right section. `visual` is reserved for per-section images (M8).
+
+The folder name is chosen once, when the project is created. Renaming a project only changes
+the "name" shown in the app, so files inside never move.
+"""
+
+import json
+import os
+import re
+import secrets
+from datetime import datetime, timezone
+from pathlib import Path
+
+REPO_DIR = Path(__file__).resolve().parent.parent
+TEMPLATES_FILE = Path(__file__).parent / "templates.json"
+STATE_FILE_NAME = "_app_state.json"  # remembers which project was open last
+
+# Folder names and section ids may only use these characters. This stops a bad request
+# from reaching files outside the projects folder (e.g. a name like "../../secret").
+SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+MAX_NAME_LENGTH = 80
+
+
+class ProjectError(Exception):
+    """Something the user asked for can't be done (e.g. a bad name or section id)."""
+
+
+class ProjectNotFound(ProjectError):
+    """The project folder or its project.json doesn't exist."""
+
+
+def projects_dir() -> Path:
+    """Where projects are stored. Tests point this somewhere temporary with an environment variable."""
+    folder = Path(os.environ.get("SHORTS_STUDIO_PROJECTS_DIR", REPO_DIR / "projects"))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def new_section_id() -> str:
+    return "s-" + secrets.token_hex(4)
+
+
+def clean_name(name: str, fallback: str) -> str:
+    name = " ".join(str(name).split())[:MAX_NAME_LENGTH]  # collapse spaces, trim length
+    return name or fallback
+
+
+# ---------- Templates ----------
+
+def load_templates() -> list[dict]:
+    return json.loads(TEMPLATES_FILE.read_text(encoding="utf-8"))
+
+
+def get_template(template_id: str) -> dict:
+    for template in load_templates():
+        if template["id"] == template_id:
+            return template
+    raise ProjectError(f"Unknown template: {template_id}")
+
+
+# ---------- Reading and writing files ----------
+
+def project_folder(project_id: str) -> Path:
+    if not SAFE_ID.match(project_id or ""):
+        raise ProjectError(f"Not a valid project id: {project_id!r}")
+    return projects_dir() / project_id
+
+
+def write_json(path: Path, data: dict) -> None:
+    """Write to a temporary file first, then swap it in. If the Mac crashes mid-save,
+    the old file is still intact instead of half-written."""
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(temp, path)
+
+
+def make_folder_id(name: str) -> str:
+    """Turn a project name into a folder name: "My Top 5 Tips!" → "my-top-5-tips"."""
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50].strip("-") or "project"
+    candidate, n = base, 2
+    while (projects_dir() / candidate).exists():
+        candidate, n = f"{base}-{n}", n + 1
+    return candidate
+
+
+# ---------- Projects ----------
+
+def create_project(name: str, template_id: str) -> dict:
+    template = get_template(template_id)
+    name = clean_name(name, "Untitled")
+    project_id = make_folder_id(name)
+    project = {
+        "version": 1,
+        "id": project_id,
+        "name": name,
+        "template": template_id,
+        "created": now(),
+        "updated": now(),
+        "sections": [
+            {"id": new_section_id(), "name": section_name, "lines": [], "visual": None}
+            for section_name in template["sections"]
+        ],
+    }
+    folder = project_folder(project_id)
+    folder.mkdir()
+    write_json(folder / "project.json", project)
+    return project
+
+
+def load_project(project_id: str) -> dict:
+    path = project_folder(project_id) / "project.json"
+    if not path.exists():
+        raise ProjectNotFound(f"No project called {project_id!r}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def clean_sections(sections: list[dict]) -> list[dict]:
+    """Tidy sections before saving: give new sections an id, drop blank lines, keep ids unique."""
+    cleaned, seen_ids = [], set()
+    for position, section in enumerate(sections, start=1):
+        section_id = section.get("id") or new_section_id()
+        if not SAFE_ID.match(section_id) or section_id in seen_ids:
+            raise ProjectError(f"Bad or repeated section id: {section_id!r}")
+        seen_ids.add(section_id)
+        cleaned.append({
+            "id": section_id,
+            "name": clean_name(section.get("name", ""), f"Section {position}"),
+            "lines": [line.strip() for line in section.get("lines", []) if line.strip()],
+            "visual": section.get("visual"),
+        })
+    return cleaned
+
+
+def save_project(project_id: str, name: str, sections: list[dict]) -> dict:
+    """Save edits from the editor. Only the name and sections can change; the rest is kept."""
+    project = load_project(project_id)
+    project["name"] = clean_name(name, project["name"])
+    project["sections"] = clean_sections(sections)
+    project["updated"] = now()
+    write_json(project_folder(project_id) / "project.json", project)
+    return project
+
+
+def list_projects() -> list[dict]:
+    """A short summary of every project, most recently edited first."""
+    summaries = []
+    for path in projects_dir().glob("*/project.json"):
+        try:
+            p = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue  # skip a damaged file instead of breaking the whole list
+        summaries.append({
+            "id": p["id"],
+            "name": p["name"],
+            "template": p.get("template"),
+            "sections": len(p.get("sections", [])),
+            "updated": p.get("updated", ""),
+        })
+    return sorted(summaries, key=lambda s: s["updated"], reverse=True)
+
+
+# ---------- Remembering the last open project ----------
+
+def get_last_opened() -> str | None:
+    path = projects_dir() / STATE_FILE_NAME
+    try:
+        project_id = json.loads(path.read_text(encoding="utf-8")).get("last_opened")
+    except (OSError, json.JSONDecodeError):
+        return None
+    if project_id and SAFE_ID.match(project_id) and (projects_dir() / project_id / "project.json").exists():
+        return project_id
+    return None
+
+
+def set_last_opened(project_id: str | None) -> None:
+    write_json(projects_dir() / STATE_FILE_NAME, {"last_opened": project_id})

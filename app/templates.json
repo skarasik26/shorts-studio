@@ -1,0 +1,26 @@
+[
+  {
+    "id": "top5",
+    "name": "Top-5 list",
+    "description": "A hook, five numbered points, and an outro.",
+    "sections": ["Hook", "#1", "#2", "#3", "#4", "#5", "Outro"]
+  },
+  {
+    "id": "explainer",
+    "name": "Explainer",
+    "description": "Teach one idea clearly from problem to takeaway.",
+    "sections": ["Hook", "Problem", "How it works", "Example", "Takeaway"]
+  },
+  {
+    "id": "story",
+    "name": "Story",
+    "description": "Tell a short story with a lesson at the end.",
+    "sections": ["Hook", "Setup", "Turning point", "Lesson", "Outro"]
+  },
+  {
+    "id": "blank",
+    "name": "Blank",
+    "description": "One empty section. Build it your way.",
+    "sections": ["Section 1"]
+  }
+]

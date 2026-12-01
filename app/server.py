@@ -11,8 +11,11 @@ import time
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from app import projects
 
 APP_NAME = "Shorts Studio"
 WEB_DIR = Path(__file__).parent / "web"
@@ -24,6 +27,79 @@ app = FastAPI(title=APP_NAME)
 def health():
     """A simple 'are you alive?' check, used by the tests."""
     return {"status": "ok", "app": APP_NAME}
+
+
+# ---------- Projects (M1) ----------
+# These shapes describe what the page is allowed to send. FastAPI checks every request
+# against them and refuses anything that doesn't fit.
+
+class SectionIn(BaseModel):
+    id: str | None = None
+    name: str = ""
+    lines: list[str] = []
+    visual: dict | None = None
+
+
+class ProjectEdit(BaseModel):
+    name: str
+    sections: list[SectionIn]
+
+
+class NewProject(BaseModel):
+    name: str = ""
+    template: str = "blank"
+
+
+class LastOpened(BaseModel):
+    project_id: str | None
+
+
+def user_error(err: projects.ProjectError) -> HTTPException:
+    return HTTPException(status_code=404 if isinstance(err, projects.ProjectNotFound) else 400, detail=str(err))
+
+
+@app.get("/api/templates")
+def get_templates():
+    return projects.load_templates()
+
+
+@app.get("/api/projects")
+def get_projects():
+    return {"projects": projects.list_projects(), "last_opened": projects.get_last_opened()}
+
+
+@app.post("/api/projects")
+def create_project(body: NewProject):
+    try:
+        project = projects.create_project(body.name, body.template)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    projects.set_last_opened(project["id"])
+    return project
+
+
+@app.get("/api/projects/{project_id}")
+def open_project(project_id: str):
+    try:
+        project = projects.load_project(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    projects.set_last_opened(project_id)
+    return project
+
+
+@app.put("/api/projects/{project_id}")
+def save_project(project_id: str, body: ProjectEdit):
+    try:
+        return projects.save_project(project_id, body.name, [s.model_dump() for s in body.sections])
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.put("/api/last-opened")
+def set_last_opened(body: LastOpened):
+    projects.set_last_opened(body.project_id)
+    return {"ok": True}
 
 
 # Serve the web pages. This line must come after the /api routes above.
