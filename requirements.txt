@@ -1,0 +1,11 @@
+# Packages Shorts Studio needs. Install with: .venv/bin/pip install -r requirements.txt
+# (start.command does this for you the first time.)
+
+# The app window (BSD-3)
+pywebview>=6.2,<7
+# The small local server the window talks to (MIT / BSD-3)
+fastapi>=0.165,<1
+uvicorn>=0.55,<1
+
+# Automated tests (MIT)
+pytest>=9,<10
