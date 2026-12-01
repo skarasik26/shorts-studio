@@ -183,6 +183,7 @@ check captions against text we already know without you recording anything.
 - Test: a noisy test file comes out with a lower noise floor; loudness lands within ±1 LU of −14;
   a test file with a 2 s gap comes out with a gap of about 0.3 s while a 0.5 s gap is left alone;
   with the setting off, the cleaned audio is the same length as the original (after the leading/trailing trim).
+- Status: done, except the hands-on pause check is still pending (Sean will test in a quiet room).
 
 **M4: Word timing** (the only source of caption timing)
 - Build: faster-whisper transcribes each recorded section; its words are matched to the script.
