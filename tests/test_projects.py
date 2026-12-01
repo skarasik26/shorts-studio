@@ -160,6 +160,47 @@ def test_last_opened_is_remembered():
     assert projects.get_last_opened() is None
 
 
+# ---------- Settings: the teleprompter speed ----------
+
+def test_settings_defaults():
+    assert projects.get_settings() == {"teleprompter_wpm": 150, "mic": None}
+
+
+def test_teleprompter_speed_is_remembered_in_the_state_file(temp_projects_dir):
+    projects.set_teleprompter_wpm(175)
+    # The value lives in a file, so it survives quitting and relaunching the app.
+    saved = json.loads((temp_projects_dir / projects.STATE_FILE_NAME).read_text())
+    assert saved["teleprompter_wpm"] == 175
+    assert projects.get_settings()["teleprompter_wpm"] == 175
+
+
+def test_teleprompter_speed_is_kept_in_a_sensible_range(temp_projects_dir):
+    low, high = projects.TELEPROMPTER_WPM_RANGE
+    assert projects.set_teleprompter_wpm(5)["teleprompter_wpm"] == low
+    assert projects.set_teleprompter_wpm(10_000)["teleprompter_wpm"] == high
+    # A hand-edited or damaged value falls back to the default instead of breaking the app.
+    (temp_projects_dir / projects.STATE_FILE_NAME).write_text('{"teleprompter_wpm": "fast"}')
+    assert projects.get_settings()["teleprompter_wpm"] == 150
+    (temp_projects_dir / projects.STATE_FILE_NAME).write_text("not json")
+    assert projects.get_settings()["teleprompter_wpm"] == 150
+
+
+def test_speed_and_last_opened_dont_overwrite_each_other():
+    p = projects.create_project("Both", "blank")
+    projects.set_teleprompter_wpm(130)
+    projects.set_last_opened(p["id"])
+    projects.set_teleprompter_wpm(140)
+    assert projects.get_last_opened() == p["id"]
+    assert projects.get_settings()["teleprompter_wpm"] == 140
+
+
+def test_api_settings(server):
+    assert call(server, "GET", "/api/settings")[1]["teleprompter_wpm"] == 150
+    assert call(server, "PUT", "/api/settings", {"teleprompter_wpm": 180})[1]["teleprompter_wpm"] == 180
+    assert call(server, "GET", "/api/settings")[1]["teleprompter_wpm"] == 180
+    assert call(server, "PUT", "/api/settings", {"teleprompter_wpm": "fast"})[0] == 422  # refused
+
+
 # ---------- The same things through the app's server ----------
 
 def test_api_full_flow(server):

@@ -5,7 +5,7 @@ Each project is a folder inside `projects/`, holding a `project.json` file:
     projects/
       my-first-video/
         project.json      the name, the template it started from, and the sections
-        (later: audio/, timing/, export/)
+        audio/, takes/    recordings (M2); later words/, export/
 
 A section looks like {"id": "s-1a2b3c4d", "name": "Hook", "lines": ["...", "..."], "visual": null}.
 The `id` never changes, even when the section is renamed or moved, so recordings filed under it
@@ -24,7 +24,7 @@ from pathlib import Path
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 TEMPLATES_FILE = Path(__file__).parent / "templates.json"
-STATE_FILE_NAME = "_app_state.json"  # remembers which project was open last
+STATE_FILE_NAME = "_app_state.json"  # remembers the last open project and your settings
 
 # Folder names and section ids may only use these characters. This stops a bad request
 # from reaching files outside the projects folder (e.g. a name like "../../secret").
@@ -174,18 +174,53 @@ def list_projects() -> list[dict]:
     return sorted(summaries, key=lambda s: s["updated"], reverse=True)
 
 
-# ---------- Remembering the last open project ----------
+# ---------- App state: the last open project and your settings ----------
+# Both live in one small file, projects/_app_state.json, so they survive quitting the app.
+
+TELEPROMPTER_WPM_DEFAULT = 150   # words per minute: a relaxed, clear speaking pace
+TELEPROMPTER_WPM_RANGE = (60, 300)
+
+
+def read_state() -> dict:
+    try:
+        state = json.loads((projects_dir() / STATE_FILE_NAME).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def update_state(**changes) -> None:
+    """Change some values in the state file and keep the others."""
+    write_json(projects_dir() / STATE_FILE_NAME, {**read_state(), **changes})
+
 
 def get_last_opened() -> str | None:
-    path = projects_dir() / STATE_FILE_NAME
-    try:
-        project_id = json.loads(path.read_text(encoding="utf-8")).get("last_opened")
-    except (OSError, json.JSONDecodeError):
-        return None
-    if project_id and SAFE_ID.match(project_id) and (projects_dir() / project_id / "project.json").exists():
+    project_id = read_state().get("last_opened")
+    if isinstance(project_id, str) and SAFE_ID.match(project_id) and (projects_dir() / project_id / "project.json").exists():
         return project_id
     return None
 
 
 def set_last_opened(project_id: str | None) -> None:
-    write_json(projects_dir() / STATE_FILE_NAME, {"last_opened": project_id})
+    update_state(last_opened=project_id)
+
+
+def get_settings() -> dict:
+    wpm = read_state().get("teleprompter_wpm")
+    low, high = TELEPROMPTER_WPM_RANGE
+    if not isinstance(wpm, int) or not low <= wpm <= high:
+        wpm = TELEPROMPTER_WPM_DEFAULT
+    mic = state_mic if isinstance(state_mic := read_state().get("mic"), str) else None
+    return {"teleprompter_wpm": wpm, "mic": mic}  # mic None means "the Mac's default"
+
+
+def set_teleprompter_wpm(wpm: int) -> dict:
+    """Save the teleprompter speed, kept within a sensible range. Returns all settings."""
+    low, high = TELEPROMPTER_WPM_RANGE
+    update_state(teleprompter_wpm=max(low, min(high, round(wpm))))
+    return get_settings()
+
+
+def set_mic(name: str | None) -> None:
+    """Remember the microphone you picked, so the teleprompter opens it again next time."""
+    update_state(mic=name)

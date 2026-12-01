@@ -1,19 +1,19 @@
-"""Recording your voice, one section at a time, with the teleprompter's line timing.
+"""Recording your voice, one section at a time.
 
 How it works:
 - When the teleprompter opens, the microphone is opened and kept running, so the level meter
   moves and recording can start instantly (no warm-up delay).
 - Pressing Record starts a "take" (one recording attempt of one section). From then on every
-  little block of sound from the mic is kept.
-- Each time you press Space/→, we write down how many sound samples (tiny slices of audio,
-  e.g. 48,000 per second) have been kept so far. That number *is* the time, measured by the
-  microphone's own clock, so the line times can never drift away from the audio.
+  little block of sound from the mic is kept, until you stop or cancel.
+- The teleprompter scrolls on its own in the page. Its position is NOT saved: caption timing
+  comes from your actual voice later (M4), not from where the scroll happened to be.
 - Stopping saves two files, replacing any older take of that section:
       projects/<project>/audio/<section id>.wav     the recording
-      projects/<project>/timing/<section id>.json   when each script line started and ended
+      projects/<project>/takes/<section id>.json    its length, when it was made, and the exact
+                                                    script lines it was read from
   Cancelling throws the take away and keeps the older one.
 
-The `Take` class holds the timing logic and never touches the microphone, so tests can feed it
+The `Take` class holds the recording and never touches the microphone, so tests can feed it
 fake audio. `Recorder` connects a `Take` to a real microphone.
 """
 
@@ -40,7 +40,13 @@ def audio_path(project_id: str, section_id: str) -> Path:
     return _section_file(project_id, section_id, "audio", ".wav")
 
 
-def timing_path(project_id: str, section_id: str) -> Path:
+def take_info_path(project_id: str, section_id: str) -> Path:
+    return _section_file(project_id, section_id, "takes", ".json")
+
+
+def old_timing_path(project_id: str, section_id: str) -> Path:
+    """Where the first version of M2 kept a take's details (with keypress line times).
+    Still read, so takes recorded back then keep their "recorded ✓" marker."""
     return _section_file(project_id, section_id, "timing", ".json")
 
 
@@ -57,26 +63,34 @@ def find_section(project_id: str, section_id: str) -> dict:
     raise RecorderError(f"This project has no section {section_id!r}")
 
 
+def read_take_info(project_id: str, section_id: str) -> dict | None:
+    """A take's details, or None if this section has no (complete) recording."""
+    if not audio_path(project_id, section_id).exists():
+        return None
+    for path in (take_info_path(project_id, section_id), old_timing_path(project_id, section_id)):
+        try:
+            info = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        # Old files list lines as {"text": ..., "start_ms": ...}; new ones as plain text.
+        info["lines"] = [line["text"] if isinstance(line, dict) else line for line in info["lines"]]
+        return info
+    return None
+
+
 def list_takes(project_id: str) -> dict:
     """Which sections have a recording: {section id: summary}. Used for the "recorded ✓" markers."""
     project = projects.load_project(project_id)
     takes = {}
     for section in project["sections"]:
-        path = timing_path(project_id, section["id"])
-        if not (path.exists() and audio_path(project_id, section["id"]).exists()):
+        info = read_take_info(project_id, section["id"])
+        if info is None:
             continue
-        try:
-            timing = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        recorded_lines = [line["text"] for line in timing["lines"]]
         takes[section["id"]] = {
-            "duration_ms": timing["duration_ms"],
-            "recorded": timing["recorded"],
-            "lines_reached": sum(1 for line in timing["lines"] if line["start_ms"] is not None),
-            "lines_total": len(timing["lines"]),
+            "duration_ms": info["duration_ms"],
+            "recorded": info["recorded"],
             # True if the script was edited after this take was recorded.
-            "script_changed": recorded_lines != section["lines"],
+            "script_changed": info["lines"] != section["lines"],
         }
     return takes
 
@@ -84,24 +98,19 @@ def list_takes(project_id: str) -> dict:
 # ---------- One recording attempt ----------
 
 class Take:
-    """One recording of one section. Feed it audio with add_audio() and keypresses with next_line()."""
+    """One recording of one section. Feed it audio with add_audio(), then save()."""
 
     def __init__(self, project_id: str, section_id: str, lines: list[str], sample_rate: int):
         if not lines:
             raise RecorderError("This section has no script lines yet. Add some in the editor first.")
         self.project_id = project_id
         self.section_id = section_id
-        self.lines = list(lines)
+        self.lines = list(lines)        # the script as it was when recording started
         self.sample_rate = sample_rate
         self.max_samples = MAX_TAKE_SECONDS * sample_rate
         self.chunks: list[np.ndarray] = []
-        self.samples = 0                # how many samples have been kept so far
-        self.line_starts = [0]          # sample count when each line began; line 1 starts at once
+        self.samples = 0                # how many samples (tiny slices of sound) have been kept so far
         self.full = False               # True once the safety limit is reached
-
-    @property
-    def current_line(self) -> int:
-        return len(self.line_starts) - 1
 
     def add_audio(self, chunk: np.ndarray) -> None:
         room = self.max_samples - self.samples
@@ -112,44 +121,26 @@ class Take:
         self.chunks.append(chunk.copy())  # copy: the mic reuses its buffer for the next block
         self.samples += len(chunk)
 
-    def next_line(self) -> bool:
-        """Mark that the next line starts now. Returns False if already on the last line."""
-        if self.current_line >= len(self.lines) - 1:
-            return False
-        self.line_starts.append(self.samples)
-        return True
-
     def to_ms(self, samples: int) -> int:
         return round(samples * 1000 / self.sample_rate)
 
-    def timing(self) -> dict:
-        """When each line started and ended, in milliseconds from the start of the recording.
-        Lines you never reached (you stopped early) get None for both times."""
-        bounds = self.line_starts + [self.samples]
-        lines = []
-        for index, text in enumerate(self.lines):
-            reached = index < len(self.line_starts)
-            lines.append({
-                "index": index,
-                "text": text,
-                "start_ms": self.to_ms(bounds[index]) if reached else None,
-                "end_ms": self.to_ms(bounds[index + 1]) if reached else None,
-            })
+    def info(self) -> dict:
+        """The details saved next to the recording."""
         return {
-            "version": 1,
+            "version": 2,
             "section_id": self.section_id,
             "sample_rate": self.sample_rate,
             "duration_ms": self.to_ms(self.samples),
             "recorded": projects.now(),
-            "lines": lines,
+            "lines": self.lines,
         }
 
     def save(self) -> dict:
-        """Write the WAV and timing files, replacing any older take of this section."""
+        """Write the WAV and take-info files, replacing any older take of this section."""
         if self.samples == 0:
             raise RecorderError("Nothing was recorded.")
         audio = np.concatenate(self.chunks)
-        timing = self.timing()
+        info = self.info()
 
         wav = audio_path(self.project_id, self.section_id)
         wav.parent.mkdir(exist_ok=True)
@@ -157,10 +148,11 @@ class Take:
         soundfile.write(temp_wav, audio, self.sample_rate, subtype=WAV_FORMAT)
         temp_wav.replace(wav)  # swap in only once fully written, so a crash never leaves half a file
 
-        json_file = timing_path(self.project_id, self.section_id)
+        json_file = take_info_path(self.project_id, self.section_id)
         json_file.parent.mkdir(exist_ok=True)
-        projects.write_json(json_file, timing)
-        return timing
+        projects.write_json(json_file, info)
+        old_timing_path(self.project_id, self.section_id).unlink(missing_ok=True)  # replaced by the new take
+        return info
 
 
 # ---------- The live microphone ----------
@@ -248,13 +240,6 @@ class Recorder:
                 raise RecorderError("Already recording.")
             self.take = Take(project_id, section_id, section["lines"], self.sample_rate)
 
-    def next_line(self) -> dict:
-        with self._lock:
-            if self.take is None:
-                raise RecorderError("Not recording.")
-            self.take.next_line()
-            return {"line": self.take.current_line, "at_ms": self.take.to_ms(self.take.samples)}
-
     def stop_take(self) -> dict:
         with self._lock:
             take, self.take = self.take, None
@@ -278,7 +263,6 @@ class Recorder:
                 "heard_anything": self.heard_anything,
                 "recording": take is not None,
                 "section_id": take.section_id if take else None,
-                "line": take.current_line if take else None,
                 "elapsed_ms": take.to_ms(take.samples) if take else 0,
                 "full": take.full if take else False,
             }

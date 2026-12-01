@@ -40,8 +40,8 @@
       <button id="record-btn" class="primary" title="Record your voice with the teleprompter">🎙 Record</button>
     </header>
     <div class="editor-body">
-      <p class="muted hint">Each row is one line of your script. The teleprompter moves one line at a time.
-        Drag ⠿ to reorder sections.</p>
+      <p class="muted hint">Each row is one line of your script. The teleprompter shows one line at a time
+        and highlights the words at your chosen speed. Drag ⠿ to reorder sections.</p>
       <ol id="section-list" class="section-list"></ol>
       <button id="add-section-btn" class="add-section">+ Add section</button>
     </div>
@@ -70,7 +70,13 @@
         <h2 id="rec-section-title" class="rec-section-title"></h2>
         <div id="prompter" class="prompter"></div>
         <div id="countdown" class="countdown" hidden></div>
+        <div id="pace-badge" class="pace-badge" hidden></div>
         <div class="rec-controls">
+          <label class="speed-control" title="How fast the highlight moves, in words per minute. Remembered next time.">
+            <span>Speed</span>
+            <input id="wpm-slider" type="range" min="80" max="250" step="5" value="150">
+            <output id="wpm-value" class="wpm-value">150 words/min</output>
+          </label>
           <div id="controls-idle">
             <button id="start-rec-btn" class="record-button">● Record</button>
             <button id="next-section-btn" hidden>Next section →</button>
@@ -81,12 +87,16 @@
           </div>
           <div id="controls-recording" hidden>
             <span class="rec-dot">●</span> <span id="rec-timer" class="rec-timer">0:00</span>
-            <button id="next-line-btn">Next line <kbd>Space</kbd></button>
-            <button id="stop-rec-btn" class="primary">■ Stop &amp; save</button>
+            <button id="pause-btn">Pause <kbd>Space</kbd></button>
+            <button id="back-word-btn" title="Move the highlight back one word (↑ for a whole line)">◀ <kbd>←</kbd></button>
+            <button id="fwd-word-btn" title="Move the highlight forward one word (↓ for a whole line)"><kbd>→</kbd> ▶</button>
+            <button id="stop-rec-btn" class="primary">■ Stop &amp; save <kbd>Enter</kbd></button>
             <button id="cancel-rec-btn" class="ghost">Cancel <kbd>Esc</kbd></button>
           </div>
-          <p class="muted hint">Press <kbd>Space</kbd> or <kbd>→</kbd> when you finish each line.
-            On the last line it stops and saves. A new take replaces the old one only once it's saved.</p>
+          <p class="muted hint">The highlight moves on its own; just read along. <kbd>Space</kbd> pauses or resumes it
+            (the recording keeps going). If you get ahead or behind, nudge it: <kbd>←</kbd>/<kbd>→</kbd> one word,
+            <kbd>↑</kbd>/<kbd>↓</kbd> one line. Your captions are timed from your voice later, not from this scroll.
+            A new take replaces the old one only once it's saved.</p>
         </div>
       </main>
     </div>

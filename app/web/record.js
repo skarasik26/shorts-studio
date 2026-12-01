@@ -1,16 +1,28 @@
 // Shorts Studio: the teleprompter / recorder screen.
-// Python does the real recording (so the timing comes from the microphone's own clock).
-// This page shows the lines, sends your keypresses, and shows the mic level.
+// Python does the real recording. This page shows the script, moves the word highlight along at
+// your chosen speed, and shows the mic level. The highlight is only a reading aid: caption timing
+// comes from your recorded voice later (M4), so nothing about the scroll is sent to Python.
 // It uses helpers from app.js: $, el, api, showError, project, takes, loadTakes, formatDuration.
 
 let recSectionId = null;   // the section shown in the teleprompter
 let recState = "idle";     // "idle" → "countdown" → "recording" → back to "idle"
-let recLine = 0;           // which line is highlighted while recording
 let statusTimer = null;    // asks Python for the mic level several times a second
 let countdownTimer = null;
 let micOpenedAt = 0;
+let savedMic = null;       // the microphone picked last time (null: the Mac's default)
 
-const MIC_CHOICE_KEY = "shorts-studio-mic";
+// The auto-scroll ("pacer"). `pos` counts words read so far, with a fraction: 3.5 means halfway
+// through the 4th word. Each animation frame adds (time passed × words per minute).
+let wpm = 150;
+const pacer = {
+  words: [],       // every word on screen, in order: { el: its <span>, line: which line it's on }
+  lineStarts: [],  // the index (in `words`) of each line's first word
+  pos: 0,
+  paused: false,
+  lastTick: 0,     // when the previous animation frame ran (ms)
+  frame: 0,        // the pending animation frame, so it can be cancelled
+  shown: null,     // the word index currently drawn, to skip redrawing when nothing changed
+};
 
 function recSection() {
   return project.sections.find((s) => s.id === recSectionId);
@@ -29,6 +41,7 @@ async function showRecorder() {
   // Start on the first section that isn't recorded yet (or the first one).
   const firstToDo = project.sections.find((s) => !takes[s.id]) || project.sections[0];
   recSectionId = firstToDo ? firstToDo.id : null;
+  await loadSettings();
   setRecState("idle");
   renderRecorder();
   await setUpMics();
@@ -48,6 +61,7 @@ async function leaveRecorder() {
 // ---------- Microphones ----------
 
 async function setUpMics() {
+  // The mic you picked last time is remembered by Python (see loadSettings).
   const select = $("mic-select");
   try {
     const { mics } = await api("GET", "/api/mics");
@@ -56,8 +70,7 @@ async function setUpMics() {
       showMicWarning("No microphone found. Plug one in, then come back to this screen.");
       return;
     }
-    const saved = localStorage.getItem(MIC_CHOICE_KEY);
-    const chosen = mics.find((m) => m.name === saved) || mics.find((m) => m.default) || mics[0];
+    const chosen = mics.find((m) => m.name === savedMic) || mics.find((m) => m.default) || mics[0];
     select.replaceChildren(...mics.map((m) => el("option", {
       value: m.name, textContent: m.name + (m.default ? " (Mac default)" : ""), selected: m === chosen,
     })));
@@ -70,8 +83,8 @@ async function setUpMics() {
 async function openMic(name) {
   try {
     showMicWarning(null);
-    await api("POST", "/api/recorder/open", { name });
-    localStorage.setItem(MIC_CHOICE_KEY, name);
+    await api("POST", "/api/recorder/open", { name });  // Python also remembers this choice
+    savedMic = name;
     micOpenedAt = Date.now();
   } catch (err) {
     showMicWarning("Couldn't open that microphone: " + err.message);
@@ -81,6 +94,35 @@ async function openMic(name) {
 function showMicWarning(text) {
   $("mic-warning").textContent = text || "";
   $("mic-warning").hidden = !text;
+}
+
+// ---------- Settings remembered by Python between sessions: speed and mic ----------
+// (Not the page's own browser storage: the app gets a new local port each launch,
+// and the page's storage is tied to that port, so it would be forgotten.)
+
+async function loadSettings() {
+  try {
+    const settings = await api("GET", "/api/settings");
+    setSpeed(settings.teleprompter_wpm);
+    savedMic = settings.mic;
+  } catch {
+    setSpeed(wpm);  // keep the current speed if settings can't be read
+  }
+}
+
+function setSpeed(value) {
+  wpm = Number(value);
+  $("wpm-slider").value = wpm;
+  $("wpm-value").textContent = `${wpm} words/min`;
+}
+
+async function saveSpeed() {
+  try {
+    const settings = await api("PUT", "/api/settings", { teleprompter_wpm: wpm });
+    setSpeed(settings.teleprompter_wpm);
+  } catch (err) {
+    showError("Couldn't save the speed: " + err.message);
+  }
 }
 
 // ---------- Level meter and status ----------
@@ -129,12 +171,27 @@ function renderRecorder() {
   $("rec-section-title").textContent = section ? section.name : "This project has no sections yet";
   const lines = section ? scriptLines(section) : [];
 
-  $("prompter").replaceChildren(...lines.map((text, i) => el("p", { className: "prompter-line", textContent: text })));
+  // Each line becomes a paragraph, and each word in it a <span> the pacer can highlight.
+  pacer.words = [];
+  pacer.lineStarts = [];
+  const rows = lines.map((text, lineIndex) => {
+    const row = el("p", { className: "prompter-line" });
+    pacer.lineStarts.push(pacer.words.length);
+    text.split(/\s+/).forEach((word, i) => {
+      if (i > 0) row.append(" ");
+      const span = el("span", { className: "word", textContent: word });
+      row.append(span);
+      pacer.words.push({ el: span, line: lineIndex });
+    });
+    return row;
+  });
+  $("prompter").replaceChildren(...rows);
   if (section && !lines.length) {
     $("prompter").replaceChildren(el("p", { className: "muted",
       textContent: "This section has no script lines yet. Go back to the script and add some." }));
   }
-  highlightLine();
+  pacer.shown = null;
+  showPosition();
 
   const take = section && takes[section.id];
   $("start-rec-btn").textContent = take ? "● Redo section" : "● Record";
@@ -148,7 +205,6 @@ function renderRecorder() {
     const src = `/api/projects/${encodeURIComponent(project.id)}/audio/${section.id}.wav?v=${encodeURIComponent(take.recorded)}`;
     if (player.getAttribute("src") !== src) player.src = src;  // ?v= makes a redo load the new take
     let details = `Recorded ✓ · ${formatDuration(take.duration_ms)}`;
-    if (take.lines_reached < take.lines_total) details += ` · stopped at line ${take.lines_reached} of ${take.lines_total}`;
     if (take.script_changed) details += " · the script changed since, so redo it";
     $("take-details").textContent = details;
   } else {
@@ -170,14 +226,101 @@ function renderSectionList() {
   }));
 }
 
-function highlightLine() {
+// ---------- The pacer: moving the highlight at a steady pace ----------
+
+function startPacer() {
+  pacer.pos = 0;
+  pacer.paused = false;
+  pacer.shown = null;
+  pacer.lastTick = performance.now();
+  cancelAnimationFrame(pacer.frame);
+  pacer.frame = requestAnimationFrame(tickPacer);
+  showPosition();
+}
+
+function stopPacer() {
+  cancelAnimationFrame(pacer.frame);
+  pacer.paused = false;
+}
+
+function tickPacer(now) {
+  if (recState !== "recording") return;
+  // Cap each step at half a second, so if the Mac briefly stops drawing the page
+  // (e.g. the window was hidden) the highlight doesn't leap ahead when it comes back.
+  const passedMs = Math.min(now - pacer.lastTick, 500);
+  pacer.lastTick = now;
+  if (!pacer.paused) {
+    pacer.pos = Math.min(pacer.words.length, pacer.pos + passedMs * wpm / 60000);
+  }
+  showPosition();
+  pacer.frame = requestAnimationFrame(tickPacer);
+}
+
+function togglePause() {
+  if (recState !== "recording") return;
+  pacer.paused = !pacer.paused;
+  pacer.shown = null;  // redraw, so the "Paused" badge updates
+  showPosition();
+}
+
+// Move the highlight by whole words (+1 / -1). It then carries on from the start of that word.
+function nudgeWord(step) {
+  if (recState !== "recording") return;
+  pacer.pos = Math.max(0, Math.min(pacer.words.length, Math.floor(pacer.pos) + step));
+  showPosition();
+}
+
+// Move the highlight to the start of the next line (+1), or back (-1): to the start of
+// the current line, or to the previous line if it's already at the start of this one.
+function nudgeLine(step) {
+  if (recState !== "recording" || !pacer.words.length) return;
+  const now = Math.min(Math.floor(pacer.pos), pacer.words.length - 1);
+  const line = pacer.words[now].line;
+  if (step > 0) {
+    pacer.pos = line + 1 < pacer.lineStarts.length ? pacer.lineStarts[line + 1] : pacer.words.length;
+  } else {
+    const lineStart = pacer.lineStarts[line];
+    pacer.pos = Math.floor(pacer.pos) > lineStart ? lineStart : pacer.lineStarts[Math.max(0, line - 1)];
+  }
+  showPosition();
+}
+
+// Draw the highlight where the pacer is. Before and after recording, nothing is highlighted.
+function showPosition() {
+  const recording = recState === "recording";
+  const total = pacer.words.length;
+  const now = recording ? Math.min(Math.floor(pacer.pos), total) : -1;  // `total` means "finished"
+  if (now === pacer.shown) return;
+  const previousLine = pacer.shown !== null && pacer.shown >= 0 && total
+    ? pacer.words[Math.min(pacer.shown, total - 1)].line : null;
+  pacer.shown = now;
+
+  const currentLine = !recording || !total ? -1 : now < total ? pacer.words[now].line : total && pacer.words[total - 1].line + 1;
+  pacer.words.forEach((w, i) => {
+    w.el.classList.toggle("read", recording && i < now);
+    w.el.classList.toggle("now", recording && i === now);
+  });
   const rows = $("prompter").querySelectorAll(".prompter-line");
   rows.forEach((row, i) => {
-    row.classList.toggle("current", recState === "recording" && i === recLine);
-    row.classList.toggle("done", recState === "recording" && i < recLine);
+    row.classList.toggle("current", recording && i === currentLine);
+    row.classList.toggle("done", recording && i < currentLine);
   });
-  const target = recState === "recording" ? rows[recLine] : rows[0];
-  if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+
+  // Badge: paused, or reached the end.
+  const badge = $("pace-badge");
+  if (recording && now >= total) {
+    badge.textContent = "End of section · press Enter to save";
+  } else if (recording && pacer.paused) {
+    badge.textContent = "Paused · Space to resume";
+  } else {
+    badge.textContent = "";
+  }
+  badge.hidden = !badge.textContent;
+  $("pause-btn").firstChild.textContent = pacer.paused ? "Resume " : "Pause ";
+
+  // Keep the current line in the middle of the screen; scroll only when the line changes.
+  const lineNow = recording && total ? pacer.words[Math.min(now, total - 1)].line : 0;
+  if (lineNow !== previousLine && rows[lineNow]) rows[lineNow].scrollIntoView({ behavior: "smooth", block: "center" });
 }
 
 function setRecState(state) {
@@ -188,7 +331,9 @@ function setRecState(state) {
   $("rec-back-btn").disabled = state === "recording";
   $("mic-select").disabled = state !== "idle";
   document.body.classList.toggle("is-recording", state === "recording");
+  if (state !== "recording") stopPacer();
   renderSectionList();
+  showPosition();
 }
 
 // ---------- Recording ----------
@@ -212,27 +357,12 @@ function startCountdown() {
 async function beginTake() {
   try {
     await api("POST", "/api/recorder/start", { project_id: project.id, section_id: recSectionId });
-    recLine = 0;
     $("rec-timer").textContent = "0:00";
     setRecState("recording");
-    highlightLine();
+    startPacer();
   } catch (err) {
     setRecState("idle");
     showError("Couldn't start recording: " + err.message);
-  }
-}
-
-async function nextLine() {
-  if (recState !== "recording") return;
-  const lastLine = scriptLines(recSection()).length - 1;
-  if (recLine >= lastLine) return stopTake();  // Space on the last line means "done"
-  recLine += 1;
-  highlightLine();  // move the highlight straight away; Python stamps the exact time
-  try {
-    const result = await api("POST", "/api/recorder/next-line");
-    if (result.line !== recLine) { recLine = result.line; highlightLine(); }
-  } catch (err) {
-    showError("Couldn't mark the next line: " + err.message);
   }
 }
 
@@ -267,16 +397,24 @@ function goToNextSection() {
 
 // ---------- Keyboard ----------
 
+const RECORDING_KEYS = {
+  " ": togglePause,
+  ArrowRight: () => nudgeWord(+1),
+  ArrowLeft: () => nudgeWord(-1),
+  ArrowDown: () => nudgeLine(+1),
+  ArrowUp: () => nudgeLine(-1),
+  Enter: () => stopTake(),
+  Escape: () => cancelTake(),
+};
+
 document.addEventListener("keydown", (e) => {
   if ($("record-view").hidden) return;
   if (recState === "recording") {
-    if (e.key === " " || e.key === "ArrowRight") {
-      e.preventDefault();
-      if (!e.repeat) nextLine();  // holding the key down counts once
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      cancelTake();
-    }
+    const action = RECORDING_KEYS[e.key];
+    if (!action) return;
+    e.preventDefault();  // stops Space/arrows from scrolling the page or moving the speed slider
+    const repeatable = e.key.startsWith("Arrow");  // holding an arrow keeps nudging; Space/Enter count once
+    if (!e.repeat || repeatable) action();
   } else if (recState === "countdown") {
     e.preventDefault();
     if (e.key === "Escape") cancelTake();
@@ -285,13 +423,22 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- Buttons ----------
 
-$("rec-back-btn").onclick = leaveRecorder;
-$("start-rec-btn").onclick = startCountdown;
-$("next-section-btn").onclick = goToNextSection;
-$("next-line-btn").onclick = (e) => { e.currentTarget.blur(); nextLine(); };
-$("stop-rec-btn").onclick = () => stopTake();
-$("cancel-rec-btn").onclick = () => cancelTake();
+// Buttons lose focus after a click, so a later Space press can't "click" them again.
+function onClick(id, action) {
+  $(id).onclick = (e) => { e.currentTarget.blur(); action(); };
+}
+
+onClick("rec-back-btn", leaveRecorder);
+onClick("start-rec-btn", startCountdown);
+onClick("next-section-btn", goToNextSection);
+onClick("pause-btn", togglePause);
+onClick("back-word-btn", () => nudgeWord(-1));
+onClick("fwd-word-btn", () => nudgeWord(+1));
+onClick("stop-rec-btn", stopTake);
+onClick("cancel-rec-btn", cancelTake);
 $("mic-select").onchange = (e) => openMic(e.target.value);
+$("wpm-slider").oninput = (e) => setSpeed(e.target.value);       // changes the pace at once, even mid-take
+$("wpm-slider").onchange = (e) => { e.target.blur(); saveSpeed(); };  // saved when you let go
 
 // If the window closes mid-take, tell Python to let go of the microphone.
 window.addEventListener("pagehide", () => {

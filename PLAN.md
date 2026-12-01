@@ -31,7 +31,7 @@ Checks on this Mac: Apple Silicon, macOS 26, Python 3.12, Homebrew ffmpeg 9.1.
 
 | Area | Tool | What it does | License | Maintained? | Local on Mac | Decision & why |
 |---|---|---|---|---|---|---|
-| Word timing | **faster-whisper** | Speech-to-text with per-word timestamps | MIT | Yes (27k★, pushed Nov 2026) | Yes, CPU | **Use.** Light install. Keypress line boundaries keep its errors within one line |
+| Word timing | **faster-whisper** | Speech-to-text with per-word timestamps | MIT | Yes (27k★, pushed Nov 2026) | Yes, CPU | **Use.** Light install. Matching its words against one short section's script keeps errors local |
 | Word timing | WhisperX | Whisper plus phoneme-level forced alignment (most precise) | BSD-2 | Yes (26k★, Nov 2026) | Yes | Backup only: pulls in PyTorch (~2 GB) |
 | Word timing | mlx-whisper | Whisper on the Apple GPU | MIT | Slower (Apr 2026) | Yes | Backup if transcription feels slow |
 | Word timing | ctc-forced-aligner | Aligns known text to audio | BSD-2 code, **default model CC-BY-NC** | Yes | Yes | Skip: default model is non-commercial |
@@ -67,7 +67,7 @@ Checks on this Mac: Apple Silicon, macOS 26, Python 3.12, Homebrew ffmpeg 9.1.
                 │ local HTTP (127.0.0.1 only)
 ┌───────────────▼─────────────── Python backend (FastAPI) ┐
 │ projects.py  save/load project folders (JSON + WAVs)    │
-│ recorder.py  mic → WAV; stamps keypresses vs. audio clock│
+│ recorder.py  mic → WAV, plus which script it was read from│
 │ cleanup.py   ffmpeg filter chain → cleaned WAV          │
 │ timing.py    faster-whisper words → matched to script   │
 │ music.py     generate track or pick from music/; ducking│
@@ -82,17 +82,27 @@ How the pieces connect:
    section `id`, not its position, so reordering or renaming never loses a take.
    Each section also has an empty `visual` slot (unused in v1, reserved for M8).
 2. **Teleprompter / recorder**: you pick a section and press Record. Python starts the mic. The page
-   shows lines large and highlighted, and Space/→ moves to the next line. Each keypress goes to Python,
-   which stamps it against the audio sample counter (ms accuracy, no clock drift). It saves
-   `audio/<section>.wav` and `timing/<section>.json`. Redo overwrites only that section.
+   shows the script large and highlights it word by word at a steady pace, set with a speed slider
+   (words per minute, default 150, remembered between sessions in `projects/_app_state.json`).
+   Space pauses/resumes the scroll (the recording keeps running), ←/→ nudge it one word and ↑/↓ one
+   line if you get ahead or behind, Enter stops and saves. The scroll is only a reading aid: it is
+   **not** used for caption timing (that comes from your voice in step 4). Python saves
+   `audio/<section>.wav` and `takes/<section>.json` (length, date, and the exact script lines it was
+   read from, to spot later script edits). Redo overwrites only that section.
    There's a mic level meter and playback.
 3. **Cleanup**: ffmpeg chain: highpass 80 Hz → afftdn → deesser → gentle acompressor →
-   trim leading/trailing silence. Loudness is normalized once over the joined voice track
+   trim leading/trailing silence → shorten long pauses inside the take (ffmpeg `silenceremove`:
+   any pause over ~0.7 s is cut down to ~0.3 s, so pausing the teleprompter or stumbling doesn't
+   leave dead air). Pause-shortening is on by default with an on/off setting saved per project.
+   Loudness is normalized once over the joined voice track
    (two-pass loudnorm, target −14 LUFS, which suits TikTok/YouTube).
+   Word timing (step 4) runs on the cleaned audio, so captions match the shortened pauses.
 4. **Timing**: faster-whisper (`small.en` model, downloaded once) transcribes each section with word timestamps.
-   Its words are matched to the script words (fuzzy sequence match), and each match stays inside
-   that line's keypress window. Unmatched words get times spread evenly between their neighbors.
-   Output: one list of `{word, start, end, section, line}` for the whole video.
+   Caption timing comes only from your actual voice, never from the teleprompter scroll.
+   Whisper's words are matched to that section's script words (fuzzy sequence match, in order), so a
+   mishearing can only affect nearby words. Unmatched script words get times spread evenly between
+   their matched neighbors. Line times come from the first and last word of each line.
+   Output: `words/<section>.json`, then one list of `{word, start, end, section, line}` for the whole video.
 5. **Music**: the default is a generated track, a seeded procedural chord progression made with numpy
    (a different seed gives a different track). Alternatively, any file in `music/`. It's looped or trimmed
    to length and faded in/out. ffmpeg `sidechaincompress` ducks it under the voice, about 20 dB below the voice.
@@ -145,22 +155,36 @@ check captions against text we already know without you recording anything.
 - Done when: you start a project from each template, add a section, reorder two, quit, relaunch, and it's all as you left it.
 - Test: save/load round-trip; reordering keeps section ids; every template loads.
 
-**M2: Teleprompter recording**
-- Build: mic picker, level meter, countdown, highlighted current line, Space/→ to advance,
-  playback, Redo section, and a "recorded ✓" marker per section.
+**M2: Teleprompter recording** (revised before M3: auto-paced instead of keypress-driven)
+- Build: mic picker, level meter, countdown, word-by-word highlight that moves at a steady pace,
+  a words-per-minute speed slider (default 150, remembered between sessions), Space to pause/resume
+  the scroll, ←/→ (one word) and ↑/↓ (one line) to nudge it, playback, Redo section, and a
+  "recorded ✓" marker per section.
 - Done when: you record the Hook, hear it back, redo it, and the redo replaces the old take.
-  The line highlight follows your keypresses.
-- Test: keypress-timing logic tested with fake audio; mic permission checked once by hand.
+  The highlight moves on its own at the speed you set; pause and nudge work; after quitting and
+  relaunching, the speed slider is where you left it.
+- Test: recording with fake audio (length, saved files, redo, cancel); the speed setting is saved,
+  limited to a sensible range, and survives a restart; mic permission checked once by hand.
+  The scrolling itself runs in the page and is checked by hand.
 
 **M3: Audio cleanup**
 - Build: a cleaned version of each section, a Before/After toggle, and the measured loudness shown.
-- Done when: the "After" version sounds clearer (less hum and hiss) and is no quieter than "Before".
-- Test: a noisy test file comes out with a lower noise floor; loudness lands within ±1 LU of −14.
+  Long pauses inside a take (over ~0.7 s) are shortened to ~0.3 s, with a "Shorten long pauses"
+  setting (on by default, saved per project) to turn it off; the cleaned length is shown next to the original.
+- Done when: the "After" version sounds clearer (less hum and hiss) and is no quieter than "Before";
+  a take where you paused mid-sentence has the pause tightened in "After", and with the setting off
+  the pause is kept.
+- Test: a noisy test file comes out with a lower noise floor; loudness lands within ±1 LU of −14;
+  a test file with a 2 s gap comes out with a gap of about 0.3 s while a 0.5 s gap is left alone;
+  with the setting off, the cleaned audio is the same length as the original (after the leading/trailing trim).
 
-**M4: Word timing**
-- Build: a "Timing check" view where the script words light up in time with playback, and clicking a word plays from there.
-- Done when: playing a section highlights words in step with your voice.
-- Test: a `say`-generated script aligns with ≥95% of words within 0.15 s.
+**M4: Word timing** (the only source of caption timing)
+- Build: faster-whisper transcribes each recorded section; its words are matched to the script.
+  A "Timing check" view where the script words light up in time with playback, and clicking a word plays from there.
+- Done when: playing a section highlights words in step with your voice, even if you paused the
+  teleprompter or read faster or slower than its scroll.
+- Test: a `say`-generated script aligns with ≥95% of words within 0.15 s, with no line or keypress
+  hints given; a script with a few words changed in the audio still times the other words correctly.
 
 **M5: Music**
 - Build: Generate (with a "new track" button) or pick from `music/`; volume slider; preview of the full mix.

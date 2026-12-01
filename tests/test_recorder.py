@@ -1,7 +1,8 @@
-"""M2 tests: teleprompter recording and per-line timing.
+"""M2 tests: teleprompter recording.
 
 No real microphone is used. A fake mic feeds in generated sound (a tone, or silence), so we know
-exactly how much audio arrived between keypresses and can check the line times to the millisecond.
+exactly how much audio arrived and can check the recording's length to the millisecond.
+The teleprompter's auto-scroll runs in the page and isn't used for timing, so it isn't tested here.
 Every test uses a fresh temporary projects folder, so your real projects are never touched.
 """
 
@@ -69,59 +70,23 @@ class FakeMic:
         self.closed = True
 
 
-# ---------- Keypress timing (the Take class) ----------
+# ---------- The Take class ----------
 
-def test_keypresses_become_line_times():
-    take = Take("x", "s-1", ["One", "Two", "Three"], RATE)
-    feed(take.add_audio, tone(1.0))
-    assert take.next_line()
-    feed(take.add_audio, tone(2.5))
-    assert take.next_line()
-    feed(take.add_audio, tone(0.75))
-
-    timing = take.timing()
-    assert timing["duration_ms"] == 4250
-    assert [(l["start_ms"], l["end_ms"]) for l in timing["lines"]] == [(0, 1000), (1000, 3500), (3500, 4250)]
-    assert [l["text"] for l in timing["lines"]] == ["One", "Two", "Three"]
-
-
-def test_timing_uses_audio_clock_with_odd_block_sizes():
-    # 44.1 kHz and uneven block sizes: times still come out right to the millisecond.
+def test_take_length_comes_from_the_audio_itself():
+    # 44.1 kHz and uneven block sizes: the length still comes out right to the millisecond.
     take = Take("x", "s-1", ["A", "B"], 44_100)
     feed(take.add_audio, tone(1.234, rate=44_100), block=441 + 7)
-    take.next_line()
     feed(take.add_audio, tone(0.5, rate=44_100), block=1000)
-    lines = take.timing()["lines"]
-    assert lines[1]["start_ms"] == 1234
-    assert lines[1]["end_ms"] == 1734
+    assert take.info()["duration_ms"] == 1734
 
 
-def test_pressing_next_on_the_last_line_does_nothing():
-    take = Take("x", "s-1", ["Only line", "Last line"], RATE)
-    assert take.next_line()
-    assert not take.next_line()
-    assert take.current_line == 1
-
-
-def test_stopping_early_leaves_unreached_lines_empty():
+def test_take_info_keeps_the_script_but_no_scroll_or_line_times():
     take = Take("x", "s-1", ["One", "Two", "Three"], RATE)
     feed(take.add_audio, tone(1.0))
-    take.next_line()
-    feed(take.add_audio, tone(1.0))
-    lines = take.timing()["lines"]
-    assert (lines[1]["start_ms"], lines[1]["end_ms"]) == (1000, 2000)
-    assert (lines[2]["start_ms"], lines[2]["end_ms"]) == (None, None)
-
-
-def test_quick_double_press_gives_a_zero_length_line():
-    take = Take("x", "s-1", ["A", "B", "C"], RATE)
-    feed(take.add_audio, tone(0.5))
-    take.next_line()
-    take.next_line()  # pressed twice with no audio in between
-    feed(take.add_audio, tone(0.5))
-    lines = take.timing()["lines"]
-    assert (lines[1]["start_ms"], lines[1]["end_ms"]) == (500, 500)
-    assert lines[2]["start_ms"] == 500
+    info = take.info()
+    assert info["lines"] == ["One", "Two", "Three"]
+    assert info["duration_ms"] == 1000
+    assert set(info) == {"version", "section_id", "sample_rate", "duration_ms", "recorded", "lines"}
 
 
 def test_a_section_without_lines_cannot_be_recorded():
@@ -144,9 +109,7 @@ def test_saving_writes_the_wav_and_timing_files():
     section = p["sections"][0]
     take = Take(p["id"], section["id"], section["lines"], RATE)
     audio = tone(2.0)
-    feed(take.add_audio, audio[:RATE])
-    take.next_line()
-    feed(take.add_audio, audio[RATE:])
+    feed(take.add_audio, audio)
     take.save()
 
     wav = recorder.audio_path(p["id"], section["id"])
@@ -156,10 +119,11 @@ def test_saving_writes_the_wav_and_timing_files():
     assert len(saved) == len(audio)
     assert np.max(np.abs(saved - audio)) < 1e-5  # the same sound came back (24-bit is very precise)
 
-    timing = json.loads(recorder.timing_path(p["id"], section["id"]).read_text())
-    assert timing["section_id"] == section["id"]
-    assert timing["sample_rate"] == RATE
-    assert timing["lines"][1]["start_ms"] == 1000
+    info = json.loads(recorder.take_info_path(p["id"], section["id"]).read_text())
+    assert info["section_id"] == section["id"]
+    assert info["sample_rate"] == RATE
+    assert info["duration_ms"] == 2000
+    assert info["lines"] == section["lines"]
     assert not list(wav.parent.glob("*.tmp*"))  # no leftover half-written files
 
 
@@ -207,6 +171,32 @@ def test_editing_the_script_after_recording_is_noticed():
     assert recorder.list_takes(p["id"])[s["id"]]["script_changed"] is True
 
 
+def test_takes_from_the_first_m2_version_still_count():
+    # Takes recorded before the auto-scroll change kept their details in timing/<id>.json,
+    # with keypress line times. They should still show as recorded, and a redo replaces them.
+    p = make_project()
+    s = p["sections"][0]
+    wav = recorder.audio_path(p["id"], s["id"])
+    wav.parent.mkdir()
+    soundfile.write(wav, tone(1.5), RATE)
+    old = recorder.old_timing_path(p["id"], s["id"])
+    old.parent.mkdir()
+    old.write_text(json.dumps({
+        "version": 1, "section_id": s["id"], "sample_rate": RATE, "duration_ms": 1500,
+        "recorded": "2026-11-29T12:00:00+00:00",
+        "lines": [{"index": i, "text": t, "start_ms": None, "end_ms": None} for i, t in enumerate(s["lines"])],
+    }))
+    takes = recorder.list_takes(p["id"])
+    assert takes[s["id"]]["duration_ms"] == 1500
+    assert takes[s["id"]]["script_changed"] is False
+
+    redo = Take(p["id"], s["id"], s["lines"], RATE)
+    feed(redo.add_audio, tone(1.0))
+    redo.save()
+    assert not old.exists()
+    assert recorder.list_takes(p["id"])[s["id"]]["duration_ms"] == 1000
+
+
 def test_unsafe_section_ids_are_refused():
     p = make_project()
     for bad in ["../x", "", "a/b", "UPPER"]:
@@ -226,14 +216,12 @@ def test_recorder_full_take_with_fake_mic():
     mic.play(tone(0.5))  # sound before Record is pressed is NOT kept
     rec.start_take(p["id"], s["id"])
     mic.play(tone(1.0))
-    assert rec.next_line() == {"line": 1, "at_ms": 1000}
-    mic.play(tone(1.0))
-    rec.next_line()
-    mic.play(tone(1.0))
-    timing = rec.stop_take()
+    assert rec.status()["elapsed_ms"] == 1000
+    mic.play(tone(2.0))
+    info = rec.stop_take()
 
-    assert timing["duration_ms"] == 3000
-    assert [l["start_ms"] for l in timing["lines"]] == [0, 1000, 2000]
+    assert info["duration_ms"] == 3000  # the 0.5 s before Record isn't included
+    assert info["lines"] == s["lines"]
     assert rec.status()["recording"] is False
     rec.close()
     assert mic.closed
@@ -270,8 +258,6 @@ def test_recorder_refuses_bad_requests():
         rec.start_take(p["id"], empty["id"])  # no lines to read
     with pytest.raises(RecorderError):
         rec.start_take(p["id"], "s-00000000")  # no such section
-    with pytest.raises(RecorderError):
-        rec.next_line()  # not recording
     with pytest.raises(RecorderError):
         rec.stop_take()  # not recording
     rec.start_take(p["id"], has_lines["id"])
@@ -341,15 +327,13 @@ def test_api_record_play_and_redo(srv, mic):
 
     # First take
     assert call(srv, "POST", "/api/recorder/start", {"project_id": pid, "section_id": sid})[0] == 200
-    mic.play(tone(1.0))
-    assert call(srv, "POST", "/api/recorder/next-line")[1]["line"] == 1
-    mic.play(tone(1.0))
-    status, timing = call(srv, "POST", "/api/recorder/stop")
-    assert status == 200 and timing["duration_ms"] == 2000
+    mic.play(tone(2.0))
+    status, info = call(srv, "POST", "/api/recorder/stop")
+    assert status == 200 and info["duration_ms"] == 2000
 
     status, takes = call(srv, "GET", f"/api/projects/{pid}/takes")
     assert takes[sid]["duration_ms"] == 2000
-    assert takes[sid]["lines_reached"] == 2 and takes[sid]["lines_total"] == 3
+    assert takes[sid]["script_changed"] is False
 
     # Playback: the page fetches the WAV file
     status, wav = call(srv, "GET", f"/api/projects/{pid}/audio/{sid}.wav")
@@ -368,11 +352,29 @@ def test_api_record_play_and_redo(srv, mic):
     assert mic.closed
 
 
+def test_mic_choice_is_remembered_between_sessions(srv, mic):
+    assert projects.get_settings()["mic"] is None  # nothing picked yet: use the Mac's default
+    assert call(srv, "POST", "/api/recorder/open", {"name": "Fake mic"})[0] == 200
+    # Stored in the state file, so it survives quitting and relaunching the app.
+    saved = json.loads((projects.projects_dir() / projects.STATE_FILE_NAME).read_text())
+    assert saved["mic"] == "Fake mic"
+    assert call(srv, "GET", "/api/settings")[1]["mic"] == "Fake mic"
+
+
+def test_a_mic_that_fails_to_open_is_not_remembered(srv, monkeypatch):
+    def broken_mic(device_name, callback):
+        raise RecorderError(f"Microphone not found: {device_name}. Is it plugged in?")
+    monkeypatch.setattr(server_module, "recorder", Recorder(open_stream=broken_mic))
+    projects.set_mic("Good mic")
+    assert call(srv, "POST", "/api/recorder/open", {"name": "Unplugged mic"})[0] == 400
+    assert projects.get_settings()["mic"] == "Good mic"
+
+
 def test_api_recording_errors(srv, mic):
     p = make_project()
     pid, sid = p["id"], p["sections"][0]["id"]
     assert call(srv, "POST", "/api/recorder/start", {"project_id": pid, "section_id": sid})[0] == 400  # mic not open
-    assert call(srv, "POST", "/api/recorder/next-line")[0] == 400
+    assert call(srv, "POST", "/api/recorder/stop")[0] == 400  # not recording
     assert call(srv, "GET", f"/api/projects/{pid}/audio/{sid}.wav")[0] == 404  # not recorded yet
     assert call(srv, "GET", f"/api/projects/{pid}/audio/BAD.wav")[0] == 400
     assert call(srv, "GET", "/api/projects/missing/takes")[0] == 404

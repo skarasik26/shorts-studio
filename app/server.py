@@ -105,6 +105,22 @@ def set_last_opened(body: LastOpened):
     return {"ok": True}
 
 
+# ---------- Settings (remembered between sessions) ----------
+
+class SettingsEdit(BaseModel):
+    teleprompter_wpm: int  # teleprompter speed in words per minute
+
+
+@app.get("/api/settings")
+def get_settings():
+    return projects.get_settings()
+
+
+@app.put("/api/settings")
+def save_settings(body: SettingsEdit):
+    return projects.set_teleprompter_wpm(body.teleprompter_wpm)
+
+
 # ---------- Recording (M2) ----------
 # One shared Recorder for the whole app: only one microphone and one take at a time.
 recorder = Recorder()
@@ -135,6 +151,7 @@ def open_mic(body: MicChoice):
         raise user_error(err)
     except Exception as err:
         raise HTTPException(status_code=500, detail=f"Couldn't open the microphone: {err}")
+    projects.set_mic(body.name)  # remembered only once it has opened successfully
     return recorder.status()
 
 
@@ -156,14 +173,6 @@ def start_take(body: TakeStart):
     except projects.ProjectError as err:
         raise user_error(err)
     return recorder.status()
-
-
-@app.post("/api/recorder/next-line")
-def next_line():
-    try:
-        return recorder.next_line()
-    except RecorderError as err:
-        raise user_error(err)
 
 
 @app.post("/api/recorder/stop")
