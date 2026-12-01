@@ -197,6 +197,8 @@ check captions against text we already know without you recording anything.
   each take, shifts every word by that, then snaps word edges onto nearby silences. Test audio is built
   from one `say` clip per word (`say` can't report word positions), so every word's true time is known.
   Measured: 94–100% of word starts within 0.15 s across four `say` voices (Whisper alone: 50–90%).
+  Known weak spot (tracked as expected-to-fail tests): words that touch with only short (0.05–0.12 s)
+  pauses reach 88–96%; fast speech with no pauses at all reaches 96–100%. Sean's real voice looked in sync.
   The model is stored in `~/Library/Application Support/Shorts Studio/models`, outside the repo.
   Audio is handed to faster-whisper as numbers, because its own file reader fails with the installed PyAV.
 - Status: done.

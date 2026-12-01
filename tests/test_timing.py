@@ -68,17 +68,18 @@ def say_word(tmp_path_factory):
     return speak
 
 
-def build_take(say_word, lines, seed=2, voice="Samantha"):
-    """Join single spoken words into one recording. Returns (audio, [(start, end) of each word])."""
+def build_take(say_word, lines, seed=2, voice="Samantha", gap=(0.0, 0.06), pause=(0.25, 0.5)):
+    """Join single spoken words into one recording. Returns (audio, [(start, end) of each word]).
+    `gap`: the range of silence between words (seconds); `pause`: the same after a comma or full stop."""
     rng = np.random.default_rng(seed)
     parts, truth, t = [np.zeros(int(0.5 * RATE), np.float32)], [], 0.5
     for line in lines:
         for word in line.split():
             clip = say_word(word, voice)
             truth.append((t, t + len(clip) / RATE))
-            gap = rng.uniform(0.25, 0.5) if word[-1] in ".,:" else rng.uniform(0.0, 0.06)
-            parts += [clip, np.zeros(int(gap * RATE), np.float32)]
-            t += (len(clip) + int(gap * RATE)) / RATE
+            silence = rng.uniform(*pause) if word[-1] in ".,:" else rng.uniform(*gap)
+            parts += [clip, np.zeros(int(silence * RATE), np.float32)]
+            t += (len(clip) + int(silence * RATE)) / RATE
     parts.append(np.zeros(int(0.5 * RATE), np.float32))
     audio = 0.3 * np.concatenate(parts)
     audio += 0.001 * rng.standard_normal(len(audio)).astype(np.float32)  # quiet room hiss
@@ -93,7 +94,16 @@ def accuracy(words, truth, which):
 
 # ---------- The milestone's two checks ----------
 
-@pytest.mark.parametrize("voice, seed", [("Samantha", 2), ("Samantha", 3), ("Daniel", 2)])
+# Known weak spot, tracked but not blocking: Fred (the old robotic Mac voice) scored 94-100% over four
+# random gap patterns, 94% with this one. Its misses start ~0.2 s early, inside the previous word's
+# tail; likely its long, faint word endings in this one-word-at-a-time test audio, but not proven.
+# strict=False: if timing improves and this passes, pytest reports it as XPASS instead of failing.
+FRED_KNOWN_MISS = pytest.mark.xfail(strict=False, reason="Fred scored 94% with this gap pattern (word starts placed "
+                                    "~0.2 s early inside the previous word's tail); see the comment above")
+
+
+@pytest.mark.parametrize("voice, seed", [("Samantha", 2), ("Samantha", 3), ("Daniel", 2),
+                                         pytest.param("Fred", 4, marks=FRED_KNOWN_MISS)])
 def test_say_script_aligns_95_percent_of_words_within_015_s(say_word, voice, seed):
     audio, truth = build_take(say_word, SCRIPT, seed, voice)
     result = align(audio, RATE, SCRIPT)
@@ -106,6 +116,21 @@ def test_say_script_aligns_95_percent_of_words_within_015_s(say_word, voice, see
     # A word's end matters less (the next word's start takes over the highlight), but should be close too.
     assert ends >= 0.90, f"only {ends:.0%} of word ends within {TOLERANCE} s"
     assert sum(w["heard"] for w in words) >= 0.95 * len(words)
+
+
+# Known weak spot, tracked but not blocking: words that touch (no silence between them) with only
+# short breaths (0.05-0.12 s) at commas and full stops. Measured over four voices and four gap patterns:
+# 88-96% of word starts within 0.15 s, so most runs miss 95%; Whisper alone scored 79-92%.
+# Likely cause (not confirmed): these pauses are shorter than CLEAR_PAUSE (0.1 s), so refine() has too
+# few clear pauses to measure how far off Whisper is and skips that correction.
+# Both easier cases pass: the main test above, and fast speech with no pauses at all (96-100%).
+# strict=False: once this is fixed, pytest reports it as XPASS; then remove the mark.
+@pytest.mark.xfail(strict=False, reason="touching words with only short pauses: 88-96% measured; see the comment above")
+@pytest.mark.parametrize("voice", ["Samantha", "Daniel"])
+def test_touching_words_with_only_short_pauses_align_95_percent(say_word, voice):
+    audio, truth = build_take(say_word, SCRIPT, seed=2, voice=voice, gap=(0.0, 0.0), pause=(0.05, 0.12))
+    starts = accuracy(align(audio, RATE, SCRIPT)["words"], truth, "start")
+    assert starts >= 0.95, f"only {starts:.0%} of word starts within {TOLERANCE} s"
 
 
 def test_words_changed_in_the_audio_do_not_disturb_the_others(say_word):
