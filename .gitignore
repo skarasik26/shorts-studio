@@ -1,0 +1,10 @@
+.env
+venv/
+.venv/
+__pycache__/
+.DS_Store
+projects/
+output/
+*.mp4
+*.wav
+*.webm
