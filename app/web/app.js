@@ -10,6 +10,12 @@ let project = null;      // the open project: {id, name, sections: [{id, name, l
 let saveTimer = null;
 let saving = false;
 let unsavedChanges = false;
+let takes = {};          // which sections have a recording: {section id: {duration_ms, script_changed, ...}}
+
+// Show one screen ("home", "editor" or "record") and hide the others.
+function showView(name) {
+  for (const view of ["home", "editor", "record"]) $(`${view}-view`).hidden = view !== name;
+}
 
 // ---------- Talking to the server ----------
 
@@ -47,8 +53,7 @@ async function showHome() {
   await flushSave();
   project = null;
   await api("PUT", "/api/last-opened", { project_id: null });
-  $("editor-view").hidden = true;
-  $("home-view").hidden = false;
+  showView("home");
   renderTemplatePicker();
   const { projects } = await api("GET", "/api/projects");
   const list = $("project-list");
@@ -97,11 +102,36 @@ async function openProject(id) {
 
 function showEditor(p) {
   project = p;
-  $("home-view").hidden = true;
-  $("editor-view").hidden = false;
+  showView("editor");
   $("project-name").value = project.name;
   setStatus("Saved ✓");
   renderSections();
+  loadTakes().then(renderSections);
+}
+
+async function loadTakes() {
+  try {
+    takes = await api("GET", `/api/projects/${encodeURIComponent(project.id)}/takes`);
+  } catch (err) {
+    takes = {};
+    showError("Couldn't check which sections are recorded: " + err.message);
+  }
+}
+
+// The small "Recorded ✓" label on a section.
+function takeBadge(section) {
+  const take = takes[section.id];
+  if (!take) return el("span", { className: "take-badge none", textContent: "Not recorded" });
+  if (take.script_changed) {
+    return el("span", { className: "take-badge changed", textContent: "Recorded · script changed since",
+      title: "You edited this section's lines after recording it. Redo it so the captions match." });
+  }
+  return el("span", { className: "take-badge done", textContent: `Recorded ✓ ${formatDuration(take.duration_ms)}` });
+}
+
+function formatDuration(ms) {
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 function newSectionId() {
@@ -144,6 +174,7 @@ function sectionCard(section, index) {
     el("span", { className: "drag-handle", textContent: "⠿", title: "Drag to reorder" }),
     el("span", { className: "section-number", textContent: `${index + 1}.` }),
     nameInput,
+    takeBadge(section),
     el("button", { className: "icon", textContent: "↑", title: "Move up", disabled: index === 0,
       onclick: () => moveSection(index, index - 1) }),
     el("button", { className: "icon", textContent: "↓", title: "Move down", disabled: index === last,
@@ -285,6 +316,7 @@ async function start() {
   $("new-name").addEventListener("keydown", (e) => { if (e.key === "Enter") createProject(); });
   $("back-btn").onclick = showHome;
   $("add-section-btn").onclick = addSection;
+  $("record-btn").onclick = async () => { await flushSave(); showRecorder(); };
   $("project-name").addEventListener("input", (e) => { project.name = e.target.value; scheduleSave(); });
 
   try {

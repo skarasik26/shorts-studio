@@ -10,7 +10,7 @@ import sys
 import time
 import webbrowser
 
-from app.server import APP_NAME, BackgroundServer
+from app.server import APP_NAME, BackgroundServer, recorder
 
 print = functools.partial(print, flush=True)  # show messages immediately, even in a log file
 
@@ -34,6 +34,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        recorder.close()  # let go of the microphone
         server.stop()
         print(f"{APP_NAME} stopped.")
 

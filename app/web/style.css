@@ -23,6 +23,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Anything marked hidden stays hidden, even if a rule below gives it a layout (flex, grid). */
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); }
 button, input, textarea { font: inherit; color: inherit; }
 .muted { color: var(--muted); }
@@ -108,4 +110,75 @@ input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 
 .error-banner {
   position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
   background: var(--danger); color: white; padding: 10px 16px; border-radius: 8px; margin: 0;
+}
+
+/* ---------- Recorded markers in the editor ---------- */
+.take-badge { font-size: .75rem; white-space: nowrap; padding: 2px 8px; border-radius: 999px; }
+.take-badge.none { color: var(--muted); }
+.take-badge.done { color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent); }
+.take-badge.changed { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+
+/* ---------- Teleprompter / recorder ---------- */
+:root { --good: #1a8e3a; --warn: #b26a00; --record: #e5242a; }
+@media (prefers-color-scheme: dark) { :root { --good: #32d74b; --warn: #ffb340; --record: #ff453a; } }
+
+.rec-project-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mic-picker { display: flex; align-items: center; gap: 6px; font-size: .85rem; color: var(--muted); }
+.mic-picker select {
+  max-width: 220px; font: inherit; color: var(--text); background: var(--card);
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px 6px;
+}
+.meter { flex-shrink: 0; width: 140px; height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; }
+.meter-fill { height: 100%; width: 0; background: var(--muted); transition: width 80ms linear; }
+.meter-fill.good { background: var(--good); }
+.meter-fill.hot { background: var(--record); }
+
+.record-body { display: grid; grid-template-columns: 200px 1fr; height: calc(100vh - 58px); }
+.rec-sidebar { border-right: 1px solid var(--border); padding: 4px 12px 12px; overflow-y: auto; }
+.rec-section-list { list-style: none; margin: 0; padding: 0; }
+.rec-section {
+  width: 100%; text-align: left; margin-bottom: 4px; background: transparent; border-color: transparent;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rec-section.recorded { color: var(--good); }
+.rec-section.selected { background: var(--card); border-color: var(--accent); color: var(--text); }
+
+.rec-main { display: flex; flex-direction: column; min-height: 0; padding: 14px 28px 16px; position: relative; }
+.rec-section-title { margin: 0 0 8px; font-size: 1rem; color: var(--muted); font-weight: 600; }
+.warning {
+  margin: 0 0 10px; padding: 10px 14px; border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--text);
+}
+
+/* The script itself: big, readable, current line bright, finished lines faded. */
+.prompter {
+  flex: 1; overflow-y: auto; padding: 30vh 0; scroll-behavior: smooth;
+  mask-image: linear-gradient(transparent, black 18%, black 82%, transparent);
+}
+.prompter-line {
+  font-size: 2.2rem; line-height: 1.3; font-weight: 600; margin: 0 0 .7em;
+  color: var(--text); opacity: .55; transition: opacity .2s, color .2s;
+}
+.prompter-line.current { opacity: 1; color: var(--accent); }
+.prompter-line.done { opacity: .2; }
+body.is-recording .prompter-line:not(.current):not(.done) { opacity: .4; }
+
+.countdown {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  font-size: 9rem; font-weight: 800; color: var(--record);
+  background: color-mix(in srgb, var(--bg) 75%, transparent);
+}
+
+.rec-controls { border-top: 1px solid var(--border); padding-top: 12px; }
+.rec-controls > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.rec-controls .hint { margin: 10px 0 0; font-size: .85rem; }
+.record-button { background: var(--record); border-color: var(--record); color: white; padding: 8px 18px; font-weight: 600; }
+.take-info { display: flex; align-items: center; gap: 10px; }
+.take-info audio { height: 34px; }
+.rec-dot { color: var(--record); animation: blink 1s infinite; }
+.rec-timer { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 3em; }
+@keyframes blink { 50% { opacity: .2; } }
+kbd {
+  font: .75rem ui-monospace, monospace; padding: 1px 5px; border-radius: 4px;
+  border: 1px solid var(--border); background: var(--bg);
 }

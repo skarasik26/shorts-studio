@@ -37,6 +37,7 @@
       <button id="back-btn" class="ghost" title="Back to all projects">← Projects</button>
       <input id="project-name" class="project-name" type="text" maxlength="80" aria-label="Project name">
       <span id="save-status" class="save-status"></span>
+      <button id="record-btn" class="primary" title="Record your voice with the teleprompter">🎙 Record</button>
     </header>
     <div class="editor-body">
       <p class="muted hint">Each row is one line of your script. The teleprompter moves one line at a time.
@@ -46,8 +47,54 @@
     </div>
   </section>
 
+  <!-- Teleprompter: record one section at a time -->
+  <section id="record-view" class="view" hidden>
+    <header class="topbar">
+      <button id="rec-back-btn" class="ghost" title="Back to the script">← Script</button>
+      <strong id="rec-project-name" class="rec-project-name"></strong>
+      <label class="mic-picker" title="Which microphone to record from">
+        <span>Mic</span>
+        <select id="mic-select"></select>
+      </label>
+      <div class="meter" title="Microphone level. Aim for green/yellow when you talk; red means too loud.">
+        <div id="meter-fill" class="meter-fill"></div>
+      </div>
+    </header>
+    <div class="record-body">
+      <aside class="rec-sidebar">
+        <p class="field-label">Sections</p>
+        <ol id="rec-section-list" class="rec-section-list"></ol>
+      </aside>
+      <main class="rec-main">
+        <p id="mic-warning" class="warning" hidden></p>
+        <h2 id="rec-section-title" class="rec-section-title"></h2>
+        <div id="prompter" class="prompter"></div>
+        <div id="countdown" class="countdown" hidden></div>
+        <div class="rec-controls">
+          <div id="controls-idle">
+            <button id="start-rec-btn" class="record-button">● Record</button>
+            <button id="next-section-btn" hidden>Next section →</button>
+            <div id="take-info" class="take-info" hidden>
+              <audio id="take-player" controls preload="auto"></audio>
+              <small id="take-details" class="muted"></small>
+            </div>
+          </div>
+          <div id="controls-recording" hidden>
+            <span class="rec-dot">●</span> <span id="rec-timer" class="rec-timer">0:00</span>
+            <button id="next-line-btn">Next line <kbd>Space</kbd></button>
+            <button id="stop-rec-btn" class="primary">■ Stop &amp; save</button>
+            <button id="cancel-rec-btn" class="ghost">Cancel <kbd>Esc</kbd></button>
+          </div>
+          <p class="muted hint">Press <kbd>Space</kbd> or <kbd>→</kbd> when you finish each line.
+            On the last line it stops and saves. A new take replaces the old one only once it's saved.</p>
+        </div>
+      </main>
+    </div>
+  </section>
+
   <p id="error-banner" class="error-banner" hidden></p>
 
   <script src="app.js"></script>
+  <script src="record.js"></script>
 </body>
 </html>

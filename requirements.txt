@@ -7,5 +7,12 @@ pywebview>=6.2,<7
 fastapi>=0.165,<1
 uvicorn>=0.55,<1
 
+# Recording from the microphone (MIT); it includes PortAudio, the Mac audio library it uses
+sounddevice>=0.5.6,<0.6
+# Reading and writing WAV files (BSD-3)
+soundfile>=0.14,<0.15
+# Fast number arrays for audio samples; soundfile needs it too (BSD-3)
+numpy>=2.5,<3
+
 # Automated tests (MIT)
 pytest>=9,<10

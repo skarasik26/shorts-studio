@@ -12,10 +12,13 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app import projects
+from app.recorder import Recorder, RecorderError, audio_path, list_mics
+from app.recorder import list_takes as takes_summary
 
 APP_NAME = "Shorts Studio"
 WEB_DIR = Path(__file__).parent / "web"
@@ -100,6 +103,101 @@ def save_project(project_id: str, body: ProjectEdit):
 def set_last_opened(body: LastOpened):
     projects.set_last_opened(body.project_id)
     return {"ok": True}
+
+
+# ---------- Recording (M2) ----------
+# One shared Recorder for the whole app: only one microphone and one take at a time.
+recorder = Recorder()
+
+
+class MicChoice(BaseModel):
+    name: str | None = None  # None means "the Mac's default microphone"
+
+
+class TakeStart(BaseModel):
+    project_id: str
+    section_id: str
+
+
+@app.get("/api/mics")
+def get_mics():
+    try:
+        return {"mics": list_mics()}
+    except Exception as err:  # e.g. the Mac's audio system isn't reachable
+        raise HTTPException(status_code=500, detail=f"Couldn't list microphones: {err}")
+
+
+@app.post("/api/recorder/open")
+def open_mic(body: MicChoice):
+    try:
+        recorder.open(body.name)
+    except RecorderError as err:
+        raise user_error(err)
+    except Exception as err:
+        raise HTTPException(status_code=500, detail=f"Couldn't open the microphone: {err}")
+    return recorder.status()
+
+
+@app.post("/api/recorder/close")
+def close_mic():
+    recorder.close()
+    return {"ok": True}
+
+
+@app.get("/api/recorder/status")
+def recorder_status():
+    return recorder.status()
+
+
+@app.post("/api/recorder/start")
+def start_take(body: TakeStart):
+    try:
+        recorder.start_take(body.project_id, body.section_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    return recorder.status()
+
+
+@app.post("/api/recorder/next-line")
+def next_line():
+    try:
+        return recorder.next_line()
+    except RecorderError as err:
+        raise user_error(err)
+
+
+@app.post("/api/recorder/stop")
+def stop_take():
+    try:
+        return recorder.stop_take()
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.post("/api/recorder/cancel")
+def cancel_take():
+    recorder.cancel_take()
+    return {"ok": True}
+
+
+@app.get("/api/projects/{project_id}/takes")
+def get_takes(project_id: str):
+    try:
+        return takes_summary(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.get("/api/projects/{project_id}/audio/{section_id}.wav")
+def get_take_audio(project_id: str, section_id: str):
+    try:
+        path = audio_path(project_id, section_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="This section hasn't been recorded yet.")
+    # no-store: after a redo, the page must play the new take, never a remembered old one
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 # Serve the web pages. This line must come after the /api routes above.
