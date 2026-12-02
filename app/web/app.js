@@ -1,4 +1,4 @@
-// Shorts Studio: the project list and the script editor.
+// Shorts Studio: the project list and the script editor. (Each section's Cards panel is in cards.js.)
 // The page keeps the open project in `project`, and every change is saved to the
 // Python server automatically (typing waits half a second; other changes save right away).
 
@@ -107,6 +107,7 @@ function showEditor(p) {
   setStatus("Saved ✓");
   renderSections();
   loadTakes().then(renderSections);
+  loadCardTypes().then(() => { renderSections(); refreshCardReport(); });  // cards.js
 }
 
 async function loadTakes() {
@@ -174,7 +175,9 @@ function sectionCard(section, index) {
     el("span", { className: "drag-handle", textContent: "⠿", title: "Drag to reorder" }),
     el("span", { className: "section-number", textContent: `${index + 1}.` }),
     nameInput,
+    cueWarning(section),
     takeBadge(section),
+    cardsToggle(section),
     el("button", { className: "icon", textContent: "↑", title: "Move up", disabled: index === 0,
       onclick: () => moveSection(index, index - 1) }),
     el("button", { className: "icon", textContent: "↓", title: "Move down", disabled: index === last,
@@ -183,7 +186,7 @@ function sectionCard(section, index) {
       onclick: () => deleteSection(index) }),
   ]);
 
-  const card = el("li", { className: "section-card" }, [head, linesBox, lineCount]);
+  const card = el("li", { className: "section-card" }, [head, linesBox, lineCount, cardsPanel(section)]);
   card.dataset.index = index;
   enableDragging(card, head.querySelector(".drag-handle"));
   return card;
@@ -284,6 +287,7 @@ async function saveNow() {
       project.updated = saved.updated;
     }
     setStatus("Saved ✓");
+    refreshCardReport();  // cards.js: cue checks and the section preview follow the saved script
   } catch (err) {
     unsavedChanges = true;
     setStatus("Not saved", true);

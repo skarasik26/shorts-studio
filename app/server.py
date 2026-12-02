@@ -19,7 +19,8 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import cleanup, music, projects, render, timing
+from app import cards, cleanup, music, projects, render, timing
+from app.drawing import icon_names
 from app.recorder import Recorder, RecorderError, audio_path, list_mics
 from app.recorder import list_takes as takes_summary
 
@@ -424,6 +425,51 @@ def open_video(project_id: str):
     """Open the finished video in the Mac's video player (QuickTime, unless you've picked another)."""
     subprocess.run(["open", str(finished_video(project_id))], check=False)
     return {"ok": True}
+
+
+# ---------- Cards (M8a) ----------
+
+@app.get("/api/cards")
+def get_card_types():
+    """Every card type with its fields and layouts, so the editor can build each card's form."""
+    return cards.describe()
+
+
+@app.get("/api/icons")
+def get_icons():
+    """The names of all the Lucide icons cards can show."""
+    return {"icons": icon_names()}
+
+
+@app.get("/api/projects/{project_id}/cards")
+def get_card_report(project_id: str):
+    """For each section: its cards' layouts in use, elements, and cue states (ok, broken, or none)."""
+    try:
+        project = projects.load_project(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    return {s["id"]: cards.cue_report(s) for s in project["sections"]}
+
+
+@app.get("/api/projects/{project_id}/sections/{section_id}/preview")
+def get_section_preview_info(project_id: str, section_id: str):
+    """How long a section is in its preview, and whether its timing is from your voice or estimated."""
+    try:
+        return render.section_preview_info(project_id, section_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.get("/api/projects/{project_id}/sections/{section_id}/preview.jpg")
+def get_section_preview_frame(project_id: str, section_id: str, t: float = 0.0):
+    """One frame, t seconds into the section."""
+    try:
+        image = render.section_preview_frame(project_id, section_id, t)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    data = io.BytesIO()
+    image.save(data, "JPEG", quality=90)
+    return Response(data.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 # Serve the web pages. This line must come after the /api routes above.

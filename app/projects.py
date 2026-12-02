@@ -10,7 +10,8 @@ Each project is a folder inside `projects/`, holding a `project.json` file:
 
 A section looks like {"id": "s-1a2b3c4d", "name": "Hook", "lines": ["...", "..."], "visual": null}.
 The `id` never changes, even when the section is renamed or moved, so recordings filed under it
-(from M2 on) always stay with the right section. `visual` is reserved for per-section images (M8).
+(from M2 on) always stay with the right section. `visual` holds the section's illustration cards
+(M8a): {"cards": [...]}; see app/cards/__init__.py.
 
 The folder name is chosen once, when the project is created. Renaming a project only changes
 the "name" shown in the app, so files inside never move.
@@ -132,17 +133,20 @@ def load_project(project_id: str) -> dict:
 
 def clean_sections(sections: list[dict]) -> list[dict]:
     """Tidy sections before saving: give new sections an id, drop blank lines, keep ids unique."""
+    from app import cards  # imported here: the card engine loads the drawing code, which needs this file first
+
     cleaned, seen_ids = [], set()
     for position, section in enumerate(sections, start=1):
         section_id = section.get("id") or new_section_id()
         if not SAFE_ID.match(section_id) or section_id in seen_ids:
             raise ProjectError(f"Bad or repeated section id: {section_id!r}")
         seen_ids.add(section_id)
+        lines = [line.strip() for line in section.get("lines", []) if line.strip()]
         cleaned.append({
             "id": section_id,
             "name": clean_name(section.get("name", ""), f"Section {position}"),
-            "lines": [line.strip() for line in section.get("lines", []) if line.strip()],
-            "visual": section.get("visual"),
+            "lines": lines,
+            "visual": cards.clean_visual(section.get("visual"), lines),  # its cards (M8a), tidied
         })
     return cleaned
 

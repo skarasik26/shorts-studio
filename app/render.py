@@ -4,7 +4,7 @@ How a video is made:
 1. **Timeline**: the recorded sections in order, each with its start and end in the video, its
    header ("#3" + title, or the section name), and every script word with the time you said it (M4).
 2. **Frames**: for each moment, Python draws stacked layers, back to front:
-       background → top bar → section header → (cards, from M8a) → captions
+       background → top bar → section header → cards → captions
    Each layer is one function below that draws itself for a given time, so one can be changed
    without touching the others. Every color comes from the theme (app/themes/*.json).
 3. **Encoding**: the frames are sent straight to ffmpeg, which turns them into H.264 video and adds
@@ -12,6 +12,9 @@ How a video is made:
 
 The video's settings (series label, header style, progress bar) are stored in project.json under
 "video". Their defaults come from the project's template.
+
+Cards (M8a) come from each section's "visual" and the card files in app/cards/: the engine there says
+when each element appears and where it sits; the cards layer below draws it with motion.py's entrance.
 
 Saved per project:  projects/<project>/export/<project>.mp4 and render.json (what it was made from)
 """
@@ -23,14 +26,14 @@ import subprocess
 import tempfile
 import threading
 import traceback
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import soundfile
-from PIL import Image, ImageChops, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw
 
-from app import cleanup, motion, music, projects, timing
+from app import cards, cleanup, motion, music, projects, timing
+from app.drawing import FONT_FILES, FONTS_DIR, faded, fit_text, font, mix, rgba, text_tile, wrap  # noqa: F401 (used by tests too)
 from app.cleanup import find_ffmpeg
 
 RENDER_VERSION = 1
@@ -42,21 +45,16 @@ W, H, FPS = 1080, 1920, 30
 # Safe zone: everything stays inside this box (left, top, right, bottom), away from the right edge
 # and the bottom, where TikTok and YouTube Shorts put their buttons, captions and channel name.
 SAFE = (70, 100, 950, 1600)
-# Where cards will go (M8a): between the header and the captions, inside the safe zone.
+# Where cards go: between the header and the captions, inside the safe zone. This is the area under a
+# numbered header with a one-line title; it starts higher under a section name, and higher still in
+# sections with no header (Hook, Outro), where the card leads. See `card_area`.
 CARD_AREA = (70, 700, 950, 1390)
+CARD_TOP_NO_HEADER = 290      # just under the progress bar
+CARD_GAP_UNDER_HEADER = 100   # from the header's last baseline to the top of the cards
+CARD_MARGIN = 14              # room inside the area for a pop's small overshoot
+CARD_STACK_GAP = 30           # between two stacked cards
 
-FONTS_DIR = projects.REPO_DIR / "assets" / "fonts"
 THEMES_DIR = Path(__file__).parent / "themes"
-
-# Brand constants: the same in every video (fonts, sizes, positions). Colors come from the theme.
-FONT_FILES = {
-    "number": ("Poppins-ExtraBold.ttf", None),   # the big "#3"
-    "title": ("Poppins-Bold.ttf", None),         # section titles and names
-    "caption": ("Poppins-Bold.ttf", None),       # word-by-word captions
-    "label": ("Inter-Variable.ttf", "Medium"),   # the series label in the top pill
-    "card": ("Inter-Variable.ttf", "Regular"),   # card text (M8a)
-    "code": ("JetBrainsMono-Variable.ttf", "Regular"),  # code on cards (M8a)
-}
 
 PILL_CENTER_Y, PILL_HEIGHT, PILL_TEXT_SIZE, PILL_MAX_WIDTH = 160, 64, 32, 760
 BAR_Y, BAR_HEIGHT, BAR_WIDTH, BAR_GAP = 222, 10, 664, 16
@@ -175,81 +173,6 @@ def load_theme(name: str = "default") -> dict:
     return parse_theme(data)
 
 
-# ---------- Fonts and text ----------
-
-@lru_cache(maxsize=128)
-def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
-    file, variation = FONT_FILES[kind]
-    loaded = ImageFont.truetype(str(FONTS_DIR / file), size)
-    if variation:
-        loaded.set_variation_by_name(variation)
-    return loaded
-
-
-def wrap(text: str, kind: str, size: int, max_width: float) -> list[str]:
-    """Split text into lines that each fit within max_width (a single too-long word gets its own line)."""
-    lines, current = [], ""
-    for word in text.split():
-        attempt = f"{current} {word}".strip()
-        if current and font(kind, size).getlength(attempt) > max_width:
-            lines.append(current)
-            current = word
-        else:
-            current = attempt
-    return lines + [current] if current else lines
-
-
-def fit_text(text: str, kind: str, size: int, max_width: float, max_lines: int) -> tuple[list[str], int]:
-    """The largest size (up to `size`) at which the text fits in max_lines lines. Returns (lines, size)."""
-    if len(text.split()) > 1 and max_lines > 1:
-        # A short title reads better on one line, so shrink it a little (to 80%) before wrapping it.
-        one_line = size
-        while font(kind, one_line).getlength(text) > max_width and one_line > size * 0.8:
-            one_line -= 2
-        if font(kind, one_line).getlength(text) <= max_width:
-            return [text], one_line
-    min_size = max(12, size // 3)
-    while True:
-        lines = wrap(text, kind, size, max_width)
-        fits = len(lines) <= max_lines and all(font(kind, size).getlength(l) <= max_width for l in lines)
-        if fits or size <= min_size:
-            break
-        size = max(min_size, int(size * 0.92))
-    # Still too long at the smallest size (too many lines, or one enormous word): cut it short with "…".
-    cut = len(lines) > max_lines
-    lines = lines[:max_lines]
-    for i, line in enumerate(lines):
-        if font(kind, size).getlength(line) > max_width or (cut and i == len(lines) - 1):
-            while line and font(kind, size).getlength(line + "…") > max_width:
-                line = line[:-1]
-            lines[i] = line.rstrip() + "…"
-    return lines, size
-
-
-def rgba(color: tuple[int, int, int], alpha: float = 1.0) -> tuple[int, int, int, int]:
-    return (*color, round(255 * motion.clamp(alpha)))
-
-
-def text_tile(text: str, kind: str, size: int, fill, stroke: int = 0, stroke_fill=None):
-    """Draw text on its own small transparent image. Returns (image, (dx, dy)): where the image's
-    top-left corner sits relative to the text's left end on its baseline."""
-    f = font(kind, size)
-    left, top, right, bottom = f.getbbox(text, anchor="ls", stroke_width=stroke)
-    tile = Image.new("RGBA", (max(1, right - left), max(1, bottom - top)), (0, 0, 0, 0))
-    ImageDraw.Draw(tile).text((-left, -top), text, font=f, fill=fill, anchor="ls",
-                              stroke_width=stroke, stroke_fill=stroke_fill)
-    return tile, (left, top)
-
-
-def faded(tile: Image.Image, alpha: float) -> Image.Image:
-    """The same tile, made more see-through (alpha 0 = invisible, 1 = unchanged)."""
-    if alpha >= 1:
-        return tile
-    tile = tile.copy()
-    tile.putalpha(tile.getchannel("A").point(lambda v: round(v * motion.clamp(alpha))))
-    return tile
-
-
 def put(canvas: Image.Image, tile: Image.Image, x: float, y: float, alpha: float = 1.0) -> None:
     """Blend a tile onto the canvas with its top-left corner at (x, y)."""
     if alpha <= 0:
@@ -258,7 +181,7 @@ def put(canvas: Image.Image, tile: Image.Image, x: float, y: float, alpha: float
     x, y = round(x), round(y)
     # alpha_composite can't place a tile partly off the canvas, so crop it to the visible part.
     left, top = max(0, -x), max(0, -y)
-    right, bottom = min(tile.width, W - x), min(tile.height, H - y)
+    right, bottom = min(tile.width, canvas.width - x), min(tile.height, canvas.height - y)
     if right <= left or bottom <= top:
         return
     if (left, top, right, bottom) != (0, 0, tile.width, tile.height):
@@ -325,11 +248,25 @@ def caption_groups(sections: list[dict]) -> list[dict]:
     return groups
 
 
+def timed_cards(section: dict) -> list[dict]:
+    """The section's cards, each with its entrance style and when each of its elements appears."""
+    found = cards.section_cards(section)
+    if not found:
+        return []
+    if section["header"]["kind"] == "none":
+        base = section["start"] + motion.BEAT
+    else:
+        base = section["title_at"] + cards.FALLBACK_DELAY
+    times = cards.element_times(found, section["words"], section.get("lines", []), base, section["end"])
+    return [{"card": card, "style": cards.used_entrance(card), "times": when} for card, when in zip(found, times)]
+
+
 def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | None = None) -> dict:
     """Add headers, title times, and caption groups to a list of sections.
 
     `sections` is [{"id", "name", "start", "end", "words": [{"word", "start", "end", "line"}]}],
-    with every time in seconds from the start of the video.
+    with every time in seconds from the start of the video. A section may also have "lines" (its
+    script) and "visual" (its cards); without them it has no cards.
     """
     sections = [dict(s) for s in sections]
     numbered = 0
@@ -339,6 +276,7 @@ def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | No
             numbered += 1
         section["title_at"] = (title_time(section) if section["header"]["kind"] == "numbered"
                                else section["start"] + motion.BEAT)
+        section["cards"] = timed_cards(section)
     return {
         "duration": sections[-1]["end"] if sections else 0.0,
         "sections": sections,
@@ -363,10 +301,73 @@ def build_timeline(project_id: str) -> dict:
             for w in timing.ensure_timed(project_id, item["id"])["words"]:
                 words.append({"word": w["word"], "line": w["line"],
                               "start": offset + w["start"], "end": offset + w["end"]})
-        sections.append({"id": section["id"], "name": section["name"],
-                         "start": offset, "end": offset + length, "words": words})
+        sections.append({"id": section["id"], "name": section["name"], "lines": section["lines"],
+                         "visual": section.get("visual"), "start": offset, "end": offset + length, "words": words})
         offset += length
     return make_timeline(sections, get_video_settings(project_id), missing)
+
+
+# Before a section is recorded (or timed), the section preview guesses when each word is said:
+# at the teleprompter's speed, with a short pause between lines.
+ESTIMATE_PAD, ESTIMATE_LINE_PAUSE, ESTIMATE_MIN = 0.5, 0.3, 2.5
+
+
+def estimated_words(lines: list[str], start: float, wpm: int) -> tuple[list[dict], float]:
+    """Made-up word times for a script that isn't timed yet. Returns (words, length)."""
+    step, t, words = 60 / wpm, start + ESTIMATE_PAD, []
+    for i, line in enumerate(l for l in lines if l.strip()):
+        for word in line.split():
+            words.append({"word": word, "line": i, "start": round(t, 3), "end": round(t + step * 0.85, 3)})
+            t += step
+        t += ESTIMATE_LINE_PAUSE
+    return words, max(ESTIMATE_MIN, t + ESTIMATE_PAD - start)
+
+
+def preview_timeline(project_id: str) -> dict:
+    """A timeline of every section, for previewing one while you build its cards. Sections already
+    recorded and timed use your voice's timing; the rest use estimated timing (marked "estimated").
+    Nothing is cleaned or timed here, so it's quick."""
+    project = projects.load_project(project_id)
+    wpm = projects.get_settings()["teleprompter_wpm"]
+    sections, offset = [], 0.0
+    for section in project["sections"]:
+        timed = timing.timing_info(project_id, section["id"])
+        cleaned = cleanup.cleaned_info(project_id, section["id"])
+        lines = [l for l in section["lines"] if l.strip()]
+        if timed and cleaned:
+            length = cleaned["cleaned_ms"] / 1000
+            words = [{"word": w["word"], "line": w["line"], "start": offset + w["start"], "end": offset + w["end"]}
+                     for w in timed["words"]]
+        else:
+            words, length = estimated_words(lines, offset, wpm)
+        sections.append({"id": section["id"], "name": section["name"], "lines": lines,
+                         "visual": section.get("visual"), "start": offset, "end": offset + length,
+                         "words": words, "estimated": not (timed and cleaned)})
+        offset += length
+    return make_timeline(sections, get_video_settings(project_id))
+
+
+def find_timeline_section(timeline: dict, section_id: str) -> dict:
+    for section in timeline["sections"]:
+        if section["id"] == section_id:
+            return section
+    raise RenderError("No such section in this project.")
+
+
+def section_preview_info(project_id: str, section_id: str) -> dict:
+    """How long the section is in its preview, and whether that's measured or estimated."""
+    section = find_timeline_section(preview_timeline(project_id), section_id)
+    return {"length": round(section["end"] - section["start"], 3), "estimated": section["estimated"],
+            "cards": [{"times": {k: round(v - section["start"], 3) for k, v in c["times"].items()}}
+                      for c in section["cards"]]}
+
+
+def section_preview_frame(project_id: str, section_id: str, t: float) -> Image.Image:
+    """The frame `t` seconds into one section, as it will look in the video."""
+    timeline = preview_timeline(project_id)
+    section = find_timeline_section(timeline, section_id)
+    scene = Scene(timeline, load_theme(timeline["settings"]["theme"]))
+    return scene.frame(section["start"] + motion.clamp(t, 0, max(0.0, section["end"] - section["start"] - 1 / FPS)))
 
 
 def timeline_summary(timeline: dict) -> dict:
@@ -502,8 +503,67 @@ def draw_header(scene, canvas: Image.Image, t: float) -> None:
         put(canvas, tile, HEADER_X + dx, y, title_p * leaving)
 
 
+def card_area(scene, section: dict) -> tuple[int, int, int, int]:
+    """Where this section's cards may draw: under its header (whatever height that header is) and
+    above the captions. With no header, the area starts just under the progress bar."""
+    header, max_width = section["header"], SAFE[2] - HEADER_X
+    left, _, right, bottom = CARD_AREA
+    if header["kind"] == "none":
+        return left, CARD_TOP_NO_HEADER, right, bottom
+    if header["kind"] == "numbered":
+        if not header["title"]:
+            return left, NUMBER_BASELINE + CARD_GAP_UNDER_HEADER - 30, right, bottom
+        lines, size = scene.fitted(header["title"], TITLE_SIZE, max_width)
+        last = TITLE_BASELINE + (len(lines) - 1) * round(size * 1.12)
+    else:
+        lines, size = scene.fitted(header["title"], NAME_SIZE, max_width)
+        last = NAME_BASELINE + (len(lines) - 1) * round(size * 1.12)
+    return left, min(bottom - 200, last + CARD_GAP_UNDER_HEADER), right, bottom
+
+
+def revealed(image: Image.Image, share: float, soft: bool) -> Image.Image:
+    """Only the left `share` of the image: a hard edge (type-on) or a feathered one (wipe)."""
+    if not soft:
+        return image.crop((0, 0, max(1, round(image.width * share)), image.height))
+    edge = motion.WIPE_EDGE * image.width
+    x = np.arange(image.width, dtype=np.float32)
+    ramp = np.clip((share * image.width - x) / max(1.0, edge), 0, 1)
+    mask = Image.fromarray(np.round(ramp * 255).astype(np.uint8)[None, :].repeat(image.height, 0), "L")
+    image = image.copy()
+    image.putalpha(ImageChops.multiply(image.getchannel("A"), mask))
+    return image
+
+
 def draw_cards(scene, canvas: Image.Image, t: float) -> None:
-    """Illustration cards for the section (M8a). Nothing yet."""
+    """The section's illustration cards. Each element enters at its own time (from your voice) in the
+    card's entrance style, and everything dims away with the header as the section ends. Cards are
+    drawn onto a layer the size of the card area, so nothing can spill outside it."""
+    section = section_at(scene.timeline, t)
+    if section is None or not section.get("cards"):
+        return
+    leaving = motion.disappear(t, section["end"], motion.CARD_EXIT)
+    if leaving <= 0:
+        return
+    area, placed = scene.placed_cards(section)
+    layer = None
+    for timed, pieces, top in placed:
+        for p in pieces:
+            style = motion.frame_style(timed["style"]) if p.frame else timed["style"]
+            look = motion.entrance_look(style, t, timed["times"][p.key])
+            if look["alpha"] <= 0:
+                continue
+            image, x, y = p.image, CARD_MARGIN + p.x, top + p.y + look["rise"]
+            if look["reveal"] < 1:
+                image = revealed(image, look["reveal"], look["soft"])
+            if look["scale"] != 1:
+                w, h = max(1, round(image.width * look["scale"])), max(1, round(image.height * look["scale"]))
+                x, y = x + (image.width - w) / 2, y + (image.height - h) / 2
+                image = image.resize((w, h), Image.Resampling.BICUBIC)
+            if layer is None:
+                layer = Image.new("RGBA", (area[2] - area[0], area[3] - area[1]), (0, 0, 0, 0))
+            put(layer, image, x, y, look["alpha"])
+    if layer is not None:
+        put(canvas, layer, area[0], area[1], leaving)
 
 
 def draw_captions(scene, canvas: Image.Image, t: float) -> None:
@@ -553,6 +613,27 @@ class Scene:
         self.colors = theme["colors"]
         self.segments = [s for s in timeline["sections"] if s["header"]["kind"] == "numbered"]
         self._fitted = {}
+        self._placed = {}
+
+    def placed_cards(self, section: dict):
+        """The section's cards drawn and stacked in its card area, worked out once per section:
+        (area, [(timed card, pieces, top inside the area), ...])."""
+        if section["id"] not in self._placed:
+            area = card_area(self, section)
+            width = area[2] - area[0] - 2 * CARD_MARGIN
+            room = area[3] - area[1] - 2 * CARD_MARGIN
+            stacked, y = [], CARD_MARGIN
+            for timed in section["cards"]:
+                pieces, height = cards.prepare(timed["card"], width, room - (y - CARD_MARGIN), self.colors)
+                if pieces:
+                    stacked.append([timed, pieces, y])
+                    y += height + CARD_STACK_GAP
+            if section["header"]["kind"] == "none" and stacked:  # no header: the cards lead, centered
+                shift = max(0, (room - (y - CARD_STACK_GAP - CARD_MARGIN)) / 2)
+                for item in stacked:
+                    item[2] += shift
+            self._placed[section["id"]] = (area, stacked)
+        return self._placed[section["id"]]
 
     def fitted(self, text: str, size: int, max_width: float) -> tuple[list[str], int]:
         key = (text, size, max_width)

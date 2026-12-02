@@ -309,6 +309,23 @@ check captions against text we already know without you recording anything.
   errors and checks it stays inside the card area (new cards get this test for free); with `say` audio,
   cue times land within 0.15 s of their words; fallback timing never puts pops closer than 0.25 s;
   a broken cue is detected; sections without cards render exactly as in M6.
+- How it turned out: the engine is `app/cards/__init__.py` (finding card files, tidying saved cards,
+  cues, element timing, fitting a card into its area); the four types are `headline.py`, `code.py`,
+  `chat.py`, `bullets.py`. Shared font/text/icon helpers moved from `render.py` to `app/drawing.py`.
+  Cards only say where each element sits; `render.draw_cards` animates them with `motion.entrance_look`
+  (pop, slide-up, fade, type-on, wipe; background boxes fade instead of typing or wiping in), on a layer
+  the size of the card area, so nothing can spill out. The card area depends on the header: under a
+  one-line "#N" title it starts at y 700, lower for a two-line title, higher under a section name,
+  and at y 290 (cards centered) in Hook/Intro/Outro. Too-tall cards are redrawn smaller, then shrunk.
+  Cues are saved as the word's position plus the word; when the script changes, a cue follows the same
+  word nearest its old spot, and is flagged ("⚠ pick again") only if the word is gone. Un-cued elements
+  start at new script lines after the title, or are spread evenly up to the last word, with ≥0.25 s gaps.
+  The editor's 🃏 Cards panel shows the section preview at any moment; before a section is recorded it
+  uses estimated timing (at your teleprompter speed). "Auto" layout picks the first layout that suits
+  the content (Code picks Before/after when "Before" is filled); the least-used choice comes in M8b.
+  One card per section for now (`MAX_CARDS`); M8b raises it to two. Syntax colors are theme colors or
+  blends of two theme colors, so no new theme keys were needed.
+- Status: done.
 
 **M8b: Card library, part 2**
 - Build: 5 more card types with 2–3 layouts each:
