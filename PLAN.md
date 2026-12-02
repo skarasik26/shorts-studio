@@ -9,14 +9,25 @@ the code favors few moving parts and plain names, and each milestone can be chec
 
 Decisions made with Sean:
 - Runs in **its own app window** (pywebview). The same app can also open in a browser tab as a fallback.
-- Background: **animated color-gradient themes**.
+- The look follows `reference/example.mp4` (decided 2026-12-02, replacing the earlier "color-gradient
+  background" idea): a dark background with soft drifting color glows, a top bar (series label pill +
+  progress), a section header, an **animated illustration card** per section, and big word-by-word captions.
+- **Header and top bar depend on the format**: list formats (Top-5) show a big "#N" + title and a
+  progress bar split into one segment per numbered section; Explainer/Story show the section name as
+  the header with a plain progress bar (or none). Set per project, defaulting from the template.
+- **All colors come from the theme** (background, glows, text, accent, card surfaces, success green),
+  so Sean can use his own brand palette instead of the reference's orange. Nothing hard-codes a color.
+- **Brand stays constant across videos**: fonts (Poppins for headings/captions, Inter for card text,
+  JetBrains Mono for code), caption style and position, header style, safe zones.
+  **Variety comes from** format, theme, card types, card layouts, and animation style.
 - Captions show **the script's exact words**, timed to his voice.
-- On screen: **an animated section title** (e.g. "#3 Sleep earlier") **plus big word-by-word captions**.
 - **Sections are flexible**: any number, any names, reorderable. New projects start from a preset
   template: **Top-5 list** (Hook, #1–#5, Outro), **Explainer** (Hook, Problem, How it works, Example,
   Takeaway), **Story** (Hook, Setup, Turning point, Lesson, Outro), or **Blank**.
-- Out of scope for v1: AI writing, trends, auto-upload, hashtags, and per-section images/clips
-  (planned as M8, and the v1 design leaves room for it).
+- Out of scope for v1: AI writing, trends, auto-upload, hashtags. Per-section images/screen clips
+  are planned for M9.
+- Milestone order: M5 → M6 → **M8a → M8b** (card library) → M7 (polish) → M9 (images & clips).
+  Numbers were kept so earlier notes stay accurate; only the order changed.
 
 Project rules for day-to-day work live in `CLAUDE.md`.
 
@@ -54,7 +65,8 @@ Checks on this Mac: Apple Silicon, macOS 26, Python 3.12, Homebrew ffmpeg 9.1.
 | App UI alt | NiceGUI / Gradio | Python-only UIs | MIT / Apache-2 | Yes | Yes | Skip: a teleprompter needs custom keyboard handling anyway |
 | Music | **Procedural generator** (build, numpy) | Soft chord pads plus an optional light beat | ours | n/a | Yes | **Use.** We generate it, so no copyright issues |
 | Music | ambient-gen, LoFi Engine, continuo | Generative music | MIT / ? / AGPL | Small | Mixed | Design reference only |
-| Fonts | An OFL font (e.g. Montserrat ExtraBold) | Caption typeface | SIL OFL | — | Bundled | **Use.** Free for videos, same look on any Mac |
+| Fonts | **Poppins, Inter, JetBrains Mono** | Headings/captions, card text, code | SIL OFL | — | Bundled | **Use** (approved 2026-12-02). Match the reference; free for videos; bundled with license files |
+| Icons | **Lucide** (icon font, `lucide.ttf`) | ~1,500 simple line icons for cards | ISC (MIT-like) | Yes | Bundled | **Use** (approved 2026-12-02). Pillow draws icons straight from the font, no SVG library needed |
 
 ---
 
@@ -80,7 +92,7 @@ How the pieces connect:
    You can add, rename, delete, and drag to reorder. Templates live in `app/templates.json`, so adding
    one later needs no code changes. Saved to `projects/<name>/project.json`. Recordings are filed under the
    section `id`, not its position, so reordering or renaming never loses a take.
-   Each section also has an empty `visual` slot (unused in v1, reserved for M8).
+   Each section also has a `visual` slot; from M8a it holds that section's cards (`{"cards": [...]}`).
 2. **Teleprompter / recorder**: you pick a section and press Record. Python starts the mic. The page
    shows the script large and highlights it word by word at a steady pace, set with a speed slider
    (words per minute, default 150, remembered between sessions in `projects/_app_state.json`).
@@ -112,15 +124,47 @@ How the pieces connect:
 5. **Music**: the default is a generated track, a seeded procedural chord progression made with numpy
    (a different seed gives a different track). Alternatively, any file in `music/`. It's looped or trimmed
    to length and faded in/out. ffmpeg `sidechaincompress` ducks it under the voice, about 20 dB below the voice.
-6. **Render**: for each frame (30 fps), Python draws:
-   - the animated gradient background (theme colors)
-   - the section title with a slide/pop-in animation
-   - a caption group of 1–3 words, with the current word highlighted and a small "pop" scale
-   The renderer is built as **stacked layers**: background → (visual slot) → section title → captions.
-   Each layer is a small piece that draws itself for a given time. In v1 the visual slot is empty.
-   M8 adds an image/clip layer without changing the other layers.
+6. **Render**: for each frame (30 fps), Python draws **stacked layers**, back to front:
+   background → top bar → section header → cards → captions. Each layer is a small piece that
+   draws itself for a given time, so a layer can be added or changed without touching the others.
+   - **Background**: dark base with soft blurred color glows drifting slowly (colors from the theme).
+   - **Top bar**: a pill with the project's series label (e.g. "TOP 5 USES OF CLAUDE") and a progress
+     bar. Its style comes from the project's **header style**: `numbered` (one segment per numbered
+     section, filling as they pass), `plain` (one bar filling over the whole video), or `none`.
+   - **Section header**: `numbered` style shows a big "#N" in the accent color when the section starts
+     and the title under it when the title words are spoken (else shortly after the start).
+     `named` style shows just the section name. Hook/Outro sections have no header; their card leads.
+     The template sets the default (Top-5 → numbered; Explainer, Story, Blank → named + plain bar);
+     Sean can change it per project.
+   - **Cards** (from M8a): see "Card library" below. Empty in M6.
+   - **Captions**: 2–3 words in the lower third, bold Poppins with a dark outline, the spoken word in
+     the accent color with a small pop. Same style in every video.
+   - **Between sections**: the outgoing header and cards dim and fade, a short beat, then the next appears.
+   Every color is read from the theme (a JSON file in `app/themes/`): background, glow colors, text,
+   muted text, accent, card surface, card border, success. Safe zones keep content away from the
+   right edge and bottom, where TikTok/YouTube put their buttons.
    Raw frames are piped to ffmpeg, then muxed with the mixed audio. The result is an H.264 + AAC MP4
    at 1080x1920 and 30 fps, written to `projects/<name>/export/`.
+7. **Card library** (M8a/M8b): reusable illustration cards filled in per section.
+   - Each card type is **one file in `app/cards/`** that declares its fields (what you fill in),
+     its layouts (2–3 ways to draw the same content), sample content, and a draw function.
+     The app discovers the files by itself and the script editor builds each card's form from its
+     fields, so **adding a card type touches no other file**.
+   - A section holds 0–2 cards, stacked (e.g. chat then quiz). Layout can be picked or left on "Auto".
+   - **Timing from your voice (M4)**: each card element (a code line, a bubble, a bullet, a badge)
+     has a cue, a word in that section's script you pick by clicking it. The element starts its entrance
+     0.1 s before you say that word. With no cue picked, elements follow your script lines in order,
+     or are spread evenly; pops are never closer than 0.25 s. A cue remembers its word, so if a script
+     edit removes it, the editor flags it to pick again.
+   - **Animation in one place** (`app/motion.py`): entrance styles (pop, slide-up, fade, type-on, wipe)
+     and the end-of-section dim. Cards only ask "how far along is this element's entrance", so every
+     card works with every style.
+   - Cards draw only inside the card area (between header and captions, inside the safe zones).
+   - **Variety**: "Auto" layouts pick the ones least used in recent videos. Each render saves a
+     fingerprint (format + theme + card types in order) to `projects/_history.json`. If a new video
+     matches one of the last 10 renders, the Render page warns and offers **"Mix it up"** (re-picks
+     layouts and animation, suggests another theme). A softer "very similar" note shows when most of
+     the card order matches. Warnings never block a render.
 
 Project layout (planned):
 ```
@@ -129,7 +173,8 @@ shorts-studio/
   requirements.txt
   app/  main.py  server.py  projects.py  recorder.py  cleanup.py
         timing.py  music.py  render.py  web/ (html, css, js)
-  assets/fonts/        bundled OFL font + its license
+        cards/ (one file per card type)  motion.py  themes/ (one JSON per theme)
+  assets/fonts/        Poppins, Inter, JetBrains Mono, Lucide icons + their licenses
   music/               your royalty-free tracks (optional)
   projects/            your videos' data (git-ignored)
   tests/               automated checks
@@ -208,22 +253,70 @@ check captions against text we already know without you recording anything.
 - Done when: the preview plays your voice with music that dips while you talk and rises in pauses.
 - Test: the generated track has the right length, doesn't clip, and the ducked music is quieter under the voice.
 
-**M6: Render v1**
-- Build: "Preview frame" (a still at any moment, for quick style checks) and "Render video" with a progress bar.
-- Done when: the MP4 opens in QuickTime, is vertical, the captions match your words, and the section titles animate in.
-- Test: ffprobe confirms 1080x1920, 30 fps, H.264/AAC, and a duration equal to the audio; an end-to-end test from a `say` script to an MP4.
+**M6: Render v1** (in the reference video's look)
+- Build: bundle the fonts (Poppins, Inter, JetBrains Mono) and Lucide icons with their licenses;
+  one default theme file holding all colors; the layers from Architecture step 6 (glow background,
+  top bar with series label, format-dependent header, captions, section transitions); a series label
+  and header style (`numbered` / `named`, progress `numbered` / `plain` / `none`) in project settings,
+  defaulting from the template; "Preview frame" (a still at any moment, for quick style checks) and
+  "Render video" with a progress bar.
+- Done when: the MP4 opens in QuickTime, is vertical, the captions match your words, and it looks like
+  the reference minus the cards: a Top-5 project shows "#N" + title with a segmented bar, and an
+  Explainer shows section names with a plain bar.
+- Test: ffprobe confirms 1080x1920, 30 fps, H.264/AAC, and a duration equal to the audio; an end-to-end
+  test from a `say` script to an MP4; each header style renders; no layer uses a color that isn't from
+  the theme (render with an all-different test palette and check the pixels); header and captions stay
+  inside the safe zones.
 
-**M7: Polish**
-- Build: 3–4 color themes, caption style options (size/position), "Show in Finder", and a length warning (TikTok/Shorts under 3 min).
-- Done when: you render the same project in two themes, and a test upload to TikTok/YouTube (as a draft or private) looks right on your phone.
+**M8a: Card library, part 1** (comes right after M6)
+- Build: the card engine (`app/cards/` discovery, card area, cue timing from M4 words, `motion.py`
+  with all entrance styles), a "Cards" panel per section in the script editor (pick type, form built
+  from the card's fields, layout picker with "Auto", click a script word to set a cue, flag broken cues),
+  a section preview at any moment, and 4 card types with 2–3 layouts each:
+  **Headline** (text with a highlighted word, optional numbered circles or chips),
+  **Code editor** (file name, lines, badge; editor window / terminal / before-after),
+  **Chat** (me/them messages; bubbles / phone frame / thread),
+  **Bullet list** (heading, bullets, optional icons above; dots / checklist / numbered / mini-cards).
+- Done when: you rebuild the reference's Hook, #1, and #2 (chat part) with your own script and voice,
+  and each element pops in as you say its word.
+- Test: a **contract test** draws every card type's sample in every layout and entrance style without
+  errors and checks it stays inside the card area (new cards get this test for free); with `say` audio,
+  cue times land within 0.15 s of their words; fallback timing never puts pops closer than 0.25 s;
+  a broken cue is detected; sections without cards render exactly as in M6.
 
-**M8 (after v1): Per-section visuals**
-- Build: attach an image or a short screen-recording clip to any section. It shows in the visual slot
-  (behind or above the captions, your choice per section), with Ken-Burns zoom for images and trim/loop for clips.
-  Files are copied into the project folder.
+**M8b: Card library, part 2**
+- Build: 5 more card types with 2–3 layouts each:
+  **Quiz** (question, options, correct answer; list / 2×2 grid / true-false),
+  **Before/after edit** (before text, after text, stamp; inline strike / side by side / swipe),
+  **Icon grid** (Lucide icon + label items; 2×2 grid / row / list),
+  **Big stat** (number, label, optional comparison; count-up / bar / ring),
+  **Call to action** (icon, headline, subline; centered / banner);
+  two stacked cards per section; "Auto" layouts that favor ones least used recently; the render
+  fingerprint history, the repeat warning, the "very similar" note, and "Mix it up".
+- Done when: you remake the whole reference structure with your own script; two renders of the same
+  project on "Auto" look clearly different; a render matching a recent one shows the warning.
+- Test: the contract test covers the new cards; stacked cards don't overlap; the warning fires on an
+  exact match within the last 10 renders and not otherwise; "Mix it up" changes the fingerprint
+  or the layouts.
+
+**M7: Polish** (after M8b)
+- Build: 3–4 ready-made themes plus a **"My brand" palette** editor (pick each theme color, preview it,
+  save it as your own theme in `projects/_themes/`); themes can also vary the glow positions and motion,
+  so a single brand palette doesn't make every video look alike; **Brand settings** for caption size
+  and position, set once for the whole channel rather than per video; "Show in Finder"; and a length
+  warning (TikTok/Shorts under 3 min).
+- Done when: you render the same project in two themes and in your own palette, and a test upload to
+  TikTok/YouTube (as a draft or private) looks right on your phone.
+- Test: a saved custom palette reloads exactly and is used for every colored element; brand settings
+  apply to all projects.
+
+**M9 (after v1): Images and screen clips**
+- Build: attach an image or a short screen-recording clip to any section, shown in the card area
+  as another kind of card (behind or above the captions, your choice per section), with Ken-Burns
+  zoom for images and trim/loop for clips. Files are copied into the project folder.
 - Done when: a video with a screenshot on one section and a screen clip on another renders,
   and the captions stay readable on top.
-- Test: the visual layer covers the right time range; clip frames are decoded in sync; sections without visuals render exactly as before.
+- Test: the image/clip covers the right time range; clip frames are decoded in sync; sections without them render exactly as before.
 
 ## Verification (overall)
 - `pytest` runs all automated checks (I run these at each milestone).
