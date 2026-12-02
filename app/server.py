@@ -5,7 +5,9 @@ save scripts, record audio, render videos. It only listens on 127.0.0.1, which m
 "this Mac only", so nothing is reachable from the internet or your network.
 """
 
+import io
 import socket
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -13,11 +15,11 @@ from typing import Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import cleanup, music, projects, timing
+from app import cleanup, music, projects, render, timing
 from app.recorder import Recorder, RecorderError, audio_path, list_mics
 from app.recorder import list_takes as takes_summary
 
@@ -338,6 +340,90 @@ def get_mix_audio(project_id: str):
     if not path.exists():
         raise HTTPException(status_code=404, detail="The mix hasn't been made yet.")
     return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
+# ---------- Render (M6) ----------
+
+class VideoEdit(BaseModel):
+    # Each field is optional: the page sends only what changed.
+    series_label: str | None = Field(default=None, max_length=200)
+    header_style: Literal["numbered", "named"] | None = None
+    progress_style: Literal["numbered", "plain", "none"] | None = None
+
+
+@app.get("/api/projects/{project_id}/video")
+def get_video_settings(project_id: str):
+    try:
+        return render.get_video_settings(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.put("/api/projects/{project_id}/video")
+def save_video_settings(project_id: str, body: VideoEdit):
+    try:
+        return render.update_video_settings(project_id, **body.model_dump(exclude_none=True))
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.post("/api/projects/{project_id}/timeline")
+def get_timeline(project_id: str):
+    """The video's sections and length. Cleans and times any recorded section that needs it first."""
+    try:
+        return render.timeline_summary(render.build_timeline(project_id))
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.get("/api/projects/{project_id}/preview.jpg")
+def get_preview_frame(project_id: str, t: float = 0.0):
+    """One frame of the video at t seconds, as a full-size picture."""
+    try:
+        image = render.preview_frame(project_id, t)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    data = io.BytesIO()
+    image.save(data, "JPEG", quality=92)
+    return Response(data.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/projects/{project_id}/render")
+def start_render(project_id: str):
+    try:
+        return render.start_render(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.get("/api/projects/{project_id}/render")
+def render_status(project_id: str):
+    try:
+        return render.render_status(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+def finished_video(project_id: str) -> Path:
+    try:
+        path = render.export_path(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="This video hasn't been rendered yet.")
+    return path
+
+
+@app.get("/api/projects/{project_id}/export.mp4")
+def get_video(project_id: str):
+    return FileResponse(finished_video(project_id), media_type="video/mp4", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/projects/{project_id}/export/open")
+def open_video(project_id: str):
+    """Open the finished video in the Mac's video player (QuickTime, unless you've picked another)."""
+    subprocess.run(["open", str(finished_video(project_id))], check=False)
+    return {"ok": True}
 
 
 # Serve the web pages. This line must come after the /api routes above.

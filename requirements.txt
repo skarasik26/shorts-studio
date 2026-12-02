@@ -18,5 +18,8 @@ numpy>=2.5,<3
 # downloads once to ~/Library/Application Support/Shorts Studio/models, outside this folder.
 faster-whisper>=1.2.1,<2
 
+# Drawing each video frame: text, shapes, glows (HPND, an MIT-style license). ffmpeg then encodes them.
+pillow>=12,<13
+
 # Automated tests (MIT)
 pytest>=9,<10

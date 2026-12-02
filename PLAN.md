@@ -52,7 +52,7 @@ Checks on this Mac: Apple Silicon, macOS 26, Python 3.12, Homebrew ffmpeg 9.1.
 | Audio cleanup | DeepFilterNet | Neural noise removal (best quality) | MIT/Apache-2 | Yes (Nov 2026) | Needs PyTorch; Apple Silicon wheel unconfirmed | Later upgrade if the room is noisy |
 | Audio cleanup | RNNoise (ffmpeg arnndn) | Neural denoise | BSD-3 | Slow (2025) | Needs a separate model file | Skip for v1 |
 | Audio cleanup | Spotify pedalboard | Audio effects | GPL-3 | Yes | Yes | Skip: ffmpeg already covers it |
-| Rendering | **Pillow + ffmpeg pipe** (build) | Python draws each frame and ffmpeg encodes | HPND (MIT-like) | Yes | Yes | **Use.** Full animation control, works with current ffmpeg |
+| Rendering | **Pillow + ffmpeg pipe** (build) | Python draws each frame and ffmpeg encodes | HPND (MIT-like) | Yes | Yes | **Use** (approved 2026-12-02). Full animation control, works with current ffmpeg |
 | Rendering | MoviePy 2 | Python video editing | MIT | Yes (Aug 2026) | Yes | Skip: slower layer over the same Pillow + ffmpeg |
 | Rendering | Remotion | React-based video | Custom (free for individuals) | Very active | Needs Node | Skip: second language stack |
 | Rendering | pycaps | CSS-styled captions | MIT | Alpha, not on PyPI | Headless Chromium | Skip: too immature |
@@ -276,6 +276,23 @@ check captions against text we already know without you recording anything.
   test from a `say` script to an MP4; each header style renders; no layer uses a color that isn't from
   the theme (render with an all-different test palette and check the pixels); header and captions stay
   inside the safe zones.
+- How it turned out: `app/render.py` builds a timeline from the recorded sections (cleaned lengths,
+  M4 word times) and draws each frame as layers (background → top bar → header → cards → captions),
+  each one a function, so M8a only fills in the empty `draw_cards`. Animation timings live in
+  `app/motion.py`; all colors come from `app/themes/default.json` ("Ember"). The look settings are stored in
+  `project.json` under `"video"` (series label, `header_style`, `progress_style`), defaulting from the
+  template, with the series label starting as the project name.
+  Headers: Hook, Intro and Outro have none. In numbered style, sections are numbered in order, or a
+  name like "#3 Coding" picks its own number (so countdowns work), and the title appears 0.1 s before
+  you say its first words (else 0.6 s after the "#N"). Captions break after 3 words, at punctuation,
+  at script lines, and at pauses over 0.35 s. Long titles shrink a little to stay on one line, then
+  wrap to two lines, then end with "…". Glows are worked out at 1/8 size and enlarged, with a faint
+  fixed grain against banding. Frames draw at ~80 per second, so a 60 s video renders in about
+  25 s. Encoding: libx264 CRF 18, bt709 colors, AAC 192k stereo, cut to the mix's exact length.
+  The color test draws frames with a palette where every color has no green and full blue; any pixel
+  outside that would mean a color that isn't from the theme. Safe zone: x 70–950, y 100–1600.
+  Pillow (HPND) was added as a dependency; fonts and Lucide (ISC) are in `assets/fonts/` with licenses.
+- Status: done.
 
 **M8a: Card library, part 1** (comes right after M6)
 - Build: the card engine (`app/cards/` discovery, card area, cue timing from M4 words, `motion.py`

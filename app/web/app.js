@@ -12,9 +12,9 @@ let saving = false;
 let unsavedChanges = false;
 let takes = {};          // which sections have a recording: {section id: {duration_ms, script_changed, ...}}
 
-// Show one screen ("home", "editor", "record" or "music") and hide the others.
+// Show one screen ("home", "editor", "record", "music" or "render") and hide the others.
 function showView(name) {
-  for (const view of ["home", "editor", "record", "music"]) $(`${view}-view`).hidden = view !== name;
+  for (const view of ["home", "editor", "record", "music", "render"]) $(`${view}-view`).hidden = view !== name;
 }
 
 // ---------- Talking to the server ----------
@@ -318,6 +318,7 @@ async function start() {
   $("add-section-btn").onclick = addSection;
   $("record-btn").onclick = async () => { await flushSave(); showRecorder(); };
   $("music-btn").onclick = async () => { await flushSave(); showMusic(); };
+  $("render-btn").onclick = async () => { await flushSave(); showRender(); };
   $("project-name").addEventListener("input", (e) => { project.name = e.target.value; scheduleSave(); });
 
   try {

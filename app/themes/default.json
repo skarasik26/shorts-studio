@@ -1,0 +1,22 @@
+{
+  "name": "Ember",
+  "description": "Dark charcoal with warm orange and soft violet glows, like the reference video.",
+  "colors": {
+    "background": "#161615",
+    "glow_1": "#B0582F",
+    "glow_2": "#4A3F86",
+    "glow_3": "#6B5A40",
+    "text": "#F2F0EA",
+    "muted": "#8C8A85",
+    "accent": "#DE7552",
+    "card_surface": "#252524",
+    "card_border": "#3C3B39",
+    "success": "#5DBB7A",
+    "outline": "#0C0C0B"
+  },
+  "glows": [
+    {"color": "glow_1", "x": 0.86, "y": 0.22, "size": 0.22, "strength": 0.24},
+    {"color": "glow_2", "x": 0.10, "y": 0.58, "size": 0.22, "strength": 0.22},
+    {"color": "glow_3", "x": 0.50, "y": 0.96, "size": 0.26, "strength": 0.22}
+  ]
+}

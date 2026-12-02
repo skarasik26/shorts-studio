@@ -39,6 +39,7 @@
       <span id="save-status" class="save-status"></span>
       <button id="music-btn" title="Pick background music and hear the full mix">🎵 Music</button>
       <button id="record-btn" class="primary" title="Record your voice with the teleprompter">🎙 Record</button>
+      <button id="render-btn" title="Preview frames and render the finished video">🎬 Render</button>
     </header>
     <div class="editor-body">
       <p class="muted hint">Each row is one line of your script. The teleprompter shows one line at a time
@@ -164,10 +165,70 @@
     </div>
   </section>
 
+  <!-- Render: preview any moment of the video, set its look, and make the MP4 -->
+  <section id="render-view" class="view" hidden>
+    <header class="topbar">
+      <button id="render-back-btn" class="ghost" title="Back to the script">← Script</button>
+      <strong id="render-project-name" class="rec-project-name"></strong>
+    </header>
+    <div class="render-body">
+      <div class="preview-column">
+        <div class="preview-frame">
+          <img id="preview-image" alt="The video at the chosen moment">
+          <p id="preview-status" class="preview-status"></p>
+        </div>
+        <label class="speed-control preview-time" title="Pick any moment of the video to see it as a still">
+          <span>Moment</span>
+          <input id="preview-slider" type="range" min="0" max="0" step="0.1" value="0">
+          <output id="preview-time" class="wpm-value">0:00.0</output>
+        </label>
+        <div id="preview-sections" class="preview-sections"></div>
+      </div>
+
+      <div class="render-side">
+        <div class="panel">
+          <h2>Look</h2>
+          <label class="field">
+            <span>Series label: shown in the pill at the top (leave empty to hide it)</span>
+            <input id="series-label" type="text" maxlength="40" placeholder="e.g. Top 5 uses of Claude">
+          </label>
+          <p class="field-label">Section headers</p>
+          <div id="header-style" class="ab-toggle" role="group" aria-label="Section header style">
+            <button data-value="numbered" title="A big #1, #2, … with the section's title under it">#1 + title</button>
+            <button data-value="named" title="Just the section's name">Section names</button>
+          </div>
+          <p class="field-label">Progress bar</p>
+          <div id="progress-style" class="ab-toggle" role="group" aria-label="Progress bar style">
+            <button data-value="numbered" title="One segment per numbered section, lighting up as each starts">Segments</button>
+            <button data-value="plain" title="One bar that fills up over the whole video">Plain</button>
+            <button data-value="none" title="No progress bar">None</button>
+          </div>
+          <p class="muted hint render-hint">Sections called Hook, Intro or Outro have no header.
+            With "#1 + title", sections are numbered in order; name one "#3 Coding" to pick its number yourself.
+            The title appears when you say its words.</p>
+        </div>
+
+        <div class="panel">
+          <h2>Video</h2>
+          <button id="render-video-btn" class="primary">🎬 Render video</button>
+          <div id="render-progress" class="render-progress" hidden><div id="render-progress-fill" class="render-progress-fill"></div></div>
+          <p id="render-status" class="muted render-status"></p>
+          <p id="render-missing" class="warning" hidden></p>
+          <div id="render-result" class="render-result" hidden>
+            <video id="render-player" controls preload="metadata"></video>
+            <button id="open-video-btn" title="Open the MP4 in QuickTime Player">Open in QuickTime</button>
+            <code id="render-file" class="music-folder"></code>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <p id="error-banner" class="error-banner" hidden></p>
 
   <script src="app.js"></script>
   <script src="record.js"></script>
   <script src="music.js"></script>
+  <script src="render.js"></script>
 </body>
 </html>

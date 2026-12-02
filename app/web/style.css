@@ -232,3 +232,36 @@ kbd {
 #mix-player { width: 100%; }
 #mix-status { margin: 8px 0 0; font-size: .9rem; }
 #mix-missing { margin-top: 10px; }
+
+/* ---------- M6: Render ---------- */
+.render-body {
+  display: grid; grid-template-columns: auto minmax(320px, 1fr); gap: 24px;
+  padding: 20px; max-width: 1000px; margin: 0 auto; align-items: start;
+}
+.preview-column { width: 340px; }
+/* The preview keeps the video's 9:16 shape. */
+.preview-frame {
+  position: relative; width: 340px; aspect-ratio: 9 / 16; border-radius: 14px; overflow: hidden;
+  background: #111; border: 1px solid var(--border);
+}
+.preview-frame img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.preview-status {
+  position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 12px; font-size: .85rem;
+  color: #fff; background: rgba(0, 0, 0, .55);
+}
+.preview-status:empty { display: none; }
+.preview-time { margin: 12px 0 8px; }
+.preview-time input { flex: 1; width: auto; }
+.preview-time .wpm-value { min-width: 4.5em; }
+.preview-sections { display: flex; flex-wrap: wrap; gap: 6px; }
+.preview-sections button { font-size: .8rem; padding: 3px 9px; }
+.render-side { display: grid; gap: 20px; }
+.render-side .ab-toggle { flex-wrap: wrap; }
+.render-hint { margin: 14px 0 0; font-size: .82rem; }
+.render-progress { height: 10px; border-radius: 5px; background: var(--border); overflow: hidden; margin: 14px 0 4px; }
+.render-progress-fill { height: 100%; width: 0; background: var(--accent); transition: width .3s linear; }
+.render-status { margin: 8px 0 0; font-size: .9rem; font-variant-numeric: tabular-nums; }
+#render-missing { margin-top: 10px; }
+.render-result { display: grid; gap: 8px; margin-top: 12px; justify-items: start; }
+.render-result video { width: 200px; aspect-ratio: 9 / 16; border-radius: 10px; background: #000; }
+@media (max-width: 760px) { .render-body { grid-template-columns: 1fr; } }
