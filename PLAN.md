@@ -252,6 +252,15 @@ check captions against text we already know without you recording anything.
 - Build: Generate (with a "new track" button) or pick from `music/`; volume slider; preview of the full mix.
 - Done when: the preview plays your voice with music that dips while you talk and rises in pauses.
 - Test: the generated track has the right length, doesn't clip, and the ducked music is quieter under the voice.
+- How it turned out: `app/music.py` composes each track from a seed (key, chord progression, tempo
+  72–96 BPM, and per track an optional arpeggio and light beat), so "New track" just picks a new seed and
+  each project starts with its own. Files in `music/` are looped or trimmed with ffmpeg. The music is set
+  to −16 LUFS at 100% volume (the slider spans 24 dB; 0% is off; default 70%). Ducking settings were tuned
+  on `say` speech: the music dips ~12 dB while you talk, landing ~20 dB below the voice. The music choice
+  is stored in `project.json` under `"music"`. The full mix is saved to `mix/mix.wav` for the render to
+  reuse and is remade only when a section, the section order, or the music changes. Sections not recorded
+  yet are left out of the preview and listed. Everything in `music/` except its README is git-ignored.
+- Status: done.
 
 **M6: Render v1** (in the reference video's look)
 - Build: bundle the fonts (Poppins, Inter, JetBrains Mono) and Lucide icons with their licenses;

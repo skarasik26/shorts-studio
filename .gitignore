@@ -11,3 +11,6 @@ output/
 # Speech models live in ~/Library/Application Support/Shorts Studio/models, never here. Just in case:
 models/
 *.bin
+# Your own music: keep the folder and its README in the repo, never the audio files
+music/*
+!music/README.md

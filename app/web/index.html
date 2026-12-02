@@ -37,6 +37,7 @@
       <button id="back-btn" class="ghost" title="Back to all projects">← Projects</button>
       <input id="project-name" class="project-name" type="text" maxlength="80" aria-label="Project name">
       <span id="save-status" class="save-status"></span>
+      <button id="music-btn" title="Pick background music and hear the full mix">🎵 Music</button>
       <button id="record-btn" class="primary" title="Record your voice with the teleprompter">🎙 Record</button>
     </header>
     <div class="editor-body">
@@ -115,9 +116,58 @@
     </div>
   </section>
 
+  <!-- Music: generated or from the music/ folder, mixed under your voice -->
+  <section id="music-view" class="view" hidden>
+    <header class="topbar">
+      <button id="music-back-btn" class="ghost" title="Back to the script">← Script</button>
+      <strong id="music-project-name" class="rec-project-name"></strong>
+    </header>
+    <div class="music-body">
+      <div class="panel">
+        <h2>Background music</h2>
+        <div class="ab-toggle music-source" role="group" aria-label="Where the music comes from">
+          <button id="source-generated" title="Music the app composes for you: no copyright worries">Generated</button>
+          <button id="source-file" title="A track you dropped into the music folder">From your music folder</button>
+        </div>
+
+        <div id="generated-options" class="music-options">
+          <p class="music-track"><strong id="track-name"></strong> <span id="track-description" class="muted"></span></p>
+          <button id="new-track-btn" title="Compose a different track">🎲 New track</button>
+        </div>
+
+        <div id="file-options" class="music-options" hidden>
+          <label class="field">
+            <span>Track</span>
+            <select id="music-file-select"></select>
+          </label>
+          <p id="no-music-files" class="muted" hidden>No music files yet. Drop royalty-free audio files
+            (mp3, m4a, wav, …) into this folder, then press Refresh:</p>
+          <code id="music-folder" class="music-folder"></code>
+          <button id="refresh-music-btn">Refresh</button>
+        </div>
+
+        <label class="speed-control music-volume" title="How loud the music is in your pauses. It always dips while you talk.">
+          <span>Volume</span>
+          <input id="volume-slider" type="range" min="0" max="100" step="5" value="70">
+          <output id="volume-value" class="wpm-value">70%</output>
+        </label>
+      </div>
+
+      <div class="panel">
+        <h2>Preview the full mix</h2>
+        <p class="muted hint">Your cleaned voice for every recorded section, in order, with the music under it.
+          The music dips while you talk and rises back in your pauses.</p>
+        <audio id="mix-player" controls preload="auto"></audio>
+        <p id="mix-status" class="muted"></p>
+        <p id="mix-missing" class="warning" hidden></p>
+      </div>
+    </div>
+  </section>
+
   <p id="error-banner" class="error-banner" hidden></p>
 
   <script src="app.js"></script>
   <script src="record.js"></script>
+  <script src="music.js"></script>
 </body>
 </html>

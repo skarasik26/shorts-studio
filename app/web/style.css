@@ -216,3 +216,19 @@ kbd {
 .prompter.timing .word.speaking { color: var(--accent); }
 /* A word Whisper didn't clearly hear: its time is an estimate. */
 .prompter.timing .word.guessed { text-decoration: underline dotted; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+
+/* ---------- M5: Music ---------- */
+.music-body { display: grid; gap: 20px; padding: 20px; max-width: 760px; margin: 0 auto; }
+.music-source { margin-bottom: 14px; }
+.music-options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.music-options .field { flex: 1; min-width: 240px; }
+.music-options select {
+  width: 100%; font: inherit; color: var(--text); background: var(--card);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
+}
+.music-track { margin: 0; flex: 1; }
+.music-folder { flex-basis: 100%; font-size: .8rem; color: var(--muted); word-break: break-all; }
+.music-volume { margin: 0; }
+#mix-player { width: 100%; }
+#mix-status { margin: 8px 0 0; font-size: .9rem; }
+#mix-missing { margin-top: 10px; }

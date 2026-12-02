@@ -9,14 +9,15 @@ import socket
 import threading
 import time
 from pathlib import Path
+from typing import Literal
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app import cleanup, projects, timing
+from app import cleanup, music, projects, timing
 from app.recorder import Recorder, RecorderError, audio_path, list_mics
 from app.recorder import list_takes as takes_summary
 
@@ -275,6 +276,68 @@ def get_video_words(project_id: str):
         return timing.video_words(project_id)
     except projects.ProjectError as err:
         raise user_error(err)
+
+
+# ---------- Music (M5) ----------
+
+class MusicEdit(BaseModel):
+    # Each field is optional: the page sends only what changed.
+    source: Literal["generated", "file"] | None = None
+    file: str | None = None
+    volume: int | None = Field(default=None, ge=0, le=100)
+
+
+def music_state(project_id: str) -> dict:
+    """The project's music choices, plus what the Music page needs to show them."""
+    settings = music.get_music_settings(project_id)
+    return {**settings, "track": music.describe_track(settings["seed"]),
+            "files": music.list_music_files(), "folder": str(music.music_dir())}
+
+
+@app.get("/api/projects/{project_id}/music")
+def get_music(project_id: str):
+    try:
+        return music_state(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.put("/api/projects/{project_id}/music")
+def save_music(project_id: str, body: MusicEdit):
+    try:
+        music.update_music_settings(project_id, **body.model_dump(exclude_none=True))
+        return music_state(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.post("/api/projects/{project_id}/music/new-track")
+def new_music_track(project_id: str):
+    try:
+        music.new_track(project_id)
+        return music_state(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.post("/api/projects/{project_id}/mix")
+def mix_project(project_id: str):
+    """Make (or reuse) the full mix: all recorded sections' cleaned voice with ducked music under it."""
+    try:
+        return music.ensure_mix(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.get("/api/projects/{project_id}/mix.wav")
+def get_mix_audio(project_id: str):
+    try:
+        path = music.mix_audio_path(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="The mix hasn't been made yet.")
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 # Serve the web pages. This line must come after the /api routes above.
