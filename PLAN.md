@@ -24,10 +24,11 @@ Decisions made with Sean:
 - **Sections are flexible**: any number, any names, reorderable. New projects start from a preset
   template: **Top-5 list** (Hook, #1–#5, Outro), **Explainer** (Hook, Problem, How it works, Example,
   Takeaway), **Story** (Hook, Setup, Turning point, Lesson, Outro), or **Blank**.
-- Out of scope for v1: AI writing, trends, auto-upload, hashtags. Per-section images/screen clips
-  are planned for M9.
-- Milestone order: M5 → M6 → **M8a → M8b** (card library) → M7 (polish) → M9 (images & clips).
-  Numbers were kept so earlier notes stay accurate; only the order changed.
+- Out of scope for v1: AI writing *inside the app*, auto-upload, hashtags. From M10, Claude Code
+  (in a chat session, not the app) picks topics and writes ready-to-record projects; the app only
+  checks them and shows them. Per-section images/screen clips are planned for M9.
+- Milestone order: M5 → M6 → **M8a → M8b** (card library) → M7 (polish) → **M10 (auto-produce)**
+  → M9 (images & clips). Numbers were kept so earlier notes stay accurate; only the order changed.
 
 Project rules for day-to-day work live in `CLAUDE.md`.
 
@@ -171,9 +172,12 @@ Project layout (planned):
 shorts-studio/
   start.command        double-click to launch
   requirements.txt
+  channel.json         your channel's niche, audience, tone, length and outro rules (M10)
+  .claude/skills/make-videos/SKILL.md   the "make 5 videos" steps Claude Code follows (M10)
   app/  main.py  server.py  projects.py  recorder.py  cleanup.py
         timing.py  music.py  render.py  brand.py  variety.py  web/ (html, css, js)
         cards/ (one file per card type)  motion.py  themes/ (one JSON per theme)
+        channel.py  autoproduce.py (M10)
   assets/fonts/        Poppins, Inter, JetBrains Mono, Lucide icons + their licenses
   music/               your royalty-free tracks (optional)
   projects/            your videos' data (git-ignored)
@@ -394,6 +398,101 @@ check captions against text we already know without you recording anything.
   every setting. "Show in Finder" opens Finder with the MP4 selected. The length check warns past 3:00
   (YouTube's limit for Shorts) and gives a softer note past 2:45. No new dependencies.
 - Status: done.
+
+**M10: Auto-produce** (after M7; design approved 2026-12-03)
+Goal: all Sean does is read a script. When he tells Claude Code "make 5 videos", Claude picks the
+topics, writes the scripts, fills in every card, and saves 5 ready-to-record projects. The app gains
+no AI and calls no outside service: the web searching happens in the Claude Code session. The app
+gets a channel settings file, a checker that refuses broken or risky projects, and a teleprompter tip.
+- Build:
+  - **`channel.json`** (repo root, committed, edit by hand; loaded by `app/channel.py`, with defaults
+    if the file is missing or broken). It holds the niche, "Using AI well": practical tips,
+    tutorials and best uses for AI tools like Claude and ChatGPT (prompting, studying, coding,
+    writing, everyday tasks), plus new tools worth knowing. Audience: students and beginners who
+    want real results, not hype. Also tone rules (plain words, a concrete example in every video),
+    banned wording ("official", "partnered with", "sponsored by", "by Anthropic/OpenAI", …),
+    and `channel_name` (empty until Sean adds it).
+    Length: an estimated `target_seconds` of 68–78 s. Estimates come before recording and his real
+    pace varies, so this leaves room. The final video must be over 60 s
+    (`min_render_seconds: 61`), because TikTok Creator Rewards only pays for videos over 1 minute.
+    The hook comes in the first 2 seconds, and no filler is added to reach the length.
+    Outros rotate between styles with weights: a comment question tied to the topic (preferred,
+    about half), a follow line ("Follow for more ways to use AI well"), and a save prompt
+    ("Save this so you have it later").
+  - **The "make 5 videos" steps** live in a project skill, `.claude/skills/make-videos/SKILL.md`
+    (a skill is an instruction file Claude Code finds by itself in future sessions). CLAUDE.md
+    gets one line that points to it. The steps:
+    1. **Context**: `.venv/bin/python -m app.autoproduce context` prints the channel settings, past
+       topics, recent formats, themes, card types and outro styles, and Sean's measured speaking speed.
+    2. **Topics**: search the web for current, useful topics in the niche. Pick ones not in the
+       topic history, and mix the angles (a tutorial, a list, a myth-buster, a new tool worth
+       knowing). No approval stop: Sean deletes any project he doesn't like.
+    3. **Fact-check**: every claim about a tool (feature, price, limit, availability) needs a
+       primary source opened in that session (the official docs, pricing page or announcement),
+       plus a second source for prices and dates. Claims that can't be checked are cut or reworded.
+       Prefer wording that stays true ("there's a free plan") over details that go stale.
+    4. **Write**: one plan file per video (JSON) with the format, sections, lines, cards, theme,
+       series label, the "make it yours" tip, the outro style, and the facts with their sources.
+       Scripts are spoken and natural, with one line per card part, so cards time themselves.
+    5. **Build**: `autoproduce build plan.json` checks the plan, creates the project, and adds it
+       to the topic history. If any check fails, nothing is created.
+    6. **Look**: `autoproduce preview <project>` saves one still per section (estimated timing),
+       for Claude to look at and fix anything cramped.
+    7. **Report**: a short table for Sean with each title, its format, its estimated length,
+       and its sources.
+  - **`app/autoproduce.py`**: the `context`, `build` and `preview` commands. `build` refuses a plan when:
+    - a card type, field, layout or entrance is unknown (cards go through `cards.clean_card`,
+      and the build fails if that would drop or change anything)
+    - a card doesn't fit its area (`cards.prepare`, same area as the render)
+    - any cue is set: cues stay empty so timing is automatic. Un-cued parts already appear as each
+      new script line starts (`cards.element_times`), so Sean never picks words.
+    - a section has more card parts than script lines after its title (the parts would be spread
+      evenly instead of following lines)
+    - the estimated length is outside 68–78 s. The speaking speed comes from Sean's own cleaned
+      takes (`words/*.json`, not counting removed pauses), or from the teleprompter speed if
+      there are none.
+    - a tool claim has no source with a URL and a date checked, or a sentence names a price,
+      "$" amount or year without a matching fact
+    - it uses banned wording, a brand-like icon name (a short blocklist), or a chat card named
+      after a real product. Chat cards say "AI" or "You", never "ChatGPT" or "Claude", so they can't
+      pass for a real screenshot. Naming and reviewing tools in the script is fine; copying their
+      branding isn't. No company logos. The series label is the channel's own (e.g. "AI TIPS"),
+      never just a company name.
+    - the topic is too close to one in the history (word-overlap check; Claude still judges)
+    - the batch repeats itself: two videos with the same format and card-type order, or one
+      matching a recent render (reuses `variety.fingerprint` / `compare`)
+  - **Variety** (rules in the skill): each batch uses at least 3 formats and at least 6 card types,
+    never repeats the same card-type order, and spreads the themes. Formats aren't limited to
+    the 4 templates: a plan can name its own sections (Myth/Fact, Mistake/Fix, Old way/New way),
+    and its template says which header style to use. Layouts and entrances stay on "Auto", so the
+    least-used picks spread them as the videos are rendered one by one. A layout is set only when
+    the content needs it.
+  - **Topic history**: `projects/_topics.json` (git-ignored, beside `_history.json`). It holds one
+    entry per auto-made video: topic, keywords, format, theme, card types, outro style, date and project id.
+  - **project.json** gets an `"auto"` block: the topic, the facts with sources and dates checked,
+    the outro style, and the tip `{"section": id, "line": n, "text": "…"}`. `save_project`
+    keeps keys it doesn't edit, so it survives editing.
+  - **"Make it yours" tip**: on its section, the teleprompter shows a small box above the script
+    ("✎ Make it yours: swap in a subject you're studying") and outlines that line. "×" hides it for
+    that project, and it's never read aloud or captioned. The Script editor shows the same tip
+    and a **Sources** list with dates checked, with a note if any are over 30 days old.
+  - **Length warning**: `render.length_check` warns under `min_render_seconds` ("Under 1:00, so it
+    won't qualify for Creator Rewards"). It never blocks a render.
+- Done when: Sean says "make 5 videos" in a new session. Five projects appear, in at least 3 formats
+  and with varied cards, each 68–78 s by estimate. He records one straight through without touching
+  the editor. The cards pop in on their lines, the tip shows and can be dismissed, the render is over
+  1:00, and every tool claim in it has a source listed.
+- Test (`tests/test_autoproduce.py`, `tests/test_channel.py`):
+  - A good sample plan builds a project that loads, draws a preview frame, and has no cues.
+  - Each refusal fires on a plan made to trip it: an unknown field, a cue set, a too-short script,
+    "$20" with no fact, "official", a chat card named "ChatGPT", a topic from the history, and two
+    videos in one batch with the same fingerprint.
+  - The speaking speed measured from sample `words/*.json` is right, with the teleprompter
+    speed as fallback.
+  - The `"auto"` block survives `save_project`, and the topic history grows and keeps its size limit.
+  - `channel.json` loads, and a missing or broken file falls back to defaults.
+  - The length warning fires for a 60.5 s render and not for a 61.5 s one.
+- No new dependencies.
 
 **M9 (after v1): Images and screen clips**
 - Build: attach an image or a short screen-recording clip to any section, shown in the card area
