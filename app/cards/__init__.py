@@ -14,6 +14,9 @@ form from the fields it declares, so adding a card type touches no other file. A
     layout_fits(content, layout) → bool   (optional) whether "Auto" may pick that layout
     ENTRANCES              (optional) the entrance styles "Auto" may vary between (ENTRANCE first)
     LAYOUT_SAMPLES         (optional) {layout: content} for layouts SAMPLE doesn't fill (used by tests)
+    MAX_SCALE              (optional) the biggest size the card may be drawn at (default: SCALES[0])
+    said(content, layout) → {key: text}   (optional) parts whose text you'll likely say out loud: each
+                           appears as you say it (see "Spoken parts" below)
 
 FIELD KINDS: "text" (one line), "lines" (one row per item), "choice" (pick one of "options"),
 "items" (repeating rows, each with its own small "fields": text / choice / icon).
@@ -27,7 +30,9 @@ a finished picture: "draw me when the change is this far along (0 to 1)". See `a
 layouts that suit its content, the one used least in recent videos (app/variety.py keeps that history).
 
 **Cues.** An element can be tied to a word of the section's script: it starts appearing 0.1 s
-before you say that word. A cue is saved as {"line", "word", "text"} (the word's position and the
+before you say that word. **Spoken parts.** A part with no cue whose text you actually say (a headline phrase, a bullet, a chat
+message) appears 0.1 s before you say it, as if it had a cue. That keeps something changing on screen
+as you talk, instead of a whole card sitting still. A cue is saved as {"line", "word", "text"} (the word's position and the
 word itself). If you edit the script, the cue follows its word; if the word is gone, the cue is
 "broken": the editor asks you to pick it again, and until then the element uses the fallback timing.
 
@@ -400,6 +405,48 @@ def cue_report(section: dict) -> list[dict]:
 
 # ---------- Timing: when each element appears ----------
 
+def spoken_words(text: str) -> list[str]:
+    from app.timing import normalize
+    return [w for w in (normalize(x) for x in text.split()) if w]
+
+
+def find_spoken(text: str, script: list[str], after: int) -> int | None:
+    """Where you start saying `text` in the script (an index into `script`, the normalized script words),
+    looking only past index `after`. The whole text must be said in a row, or, for longer text, its first
+    3 words. A single short word ("a", "it") is too common to count."""
+    wanted = spoken_words(text)
+    if len(wanted) > 3:
+        wanted = wanted[:3]
+    if not wanted or (len(wanted) == 1 and len(wanted[0]) < 4):
+        return None
+    for i in range(after + 1, len(script) - len(wanted) + 1):
+        if script[i:i + len(wanted)] == wanted:
+            return i
+    return None
+
+
+def spoken_anchors(cards: list[dict], lines: list[str], cued: set = frozenset()) -> dict:
+    """{(card number, element key): script word index} for the parts without a cue that you say out loud
+    (from the card's `said`), in order: within a card, each must be said after the one before it.
+    Two stacked cards are matched separately, so their parts can take turns."""
+    from app.timing import normalize
+    script = [normalize(w["word"]) for w in script_words(lines)]
+    found = {}
+    for i, card in enumerate(cards):
+        after = -1
+        said = getattr(card_types()[card["type"]], "said", None)
+        texts = said(card["content"], used_layout(card)) if said else {}
+        for key, _ in card_elements(card):
+            if (i, key) in cued or key in card["cues"]:
+                continue
+            if key in texts:
+                index = find_spoken(texts[key], script, after)
+                if index is not None:
+                    found[i, key] = index
+                    after = index
+    return found
+
+
 def element_times(cards: list[dict], words: list[dict], lines: list[str], base: float, end: float,
                   early_lines_at_base: bool = False) -> list[dict]:
     """When each element of the section's cards starts its entrance: [{element key: seconds}, one per card].
@@ -408,6 +455,7 @@ def element_times(cards: list[dict], words: list[dict], lines: list[str], base: 
     video. `base` is the earliest an un-cued element appears (just after the header); `end` is when the
     section ends.
     - An element with a cue starts 0.1 s before its word is said.
+    - So does an element whose text you say (see `spoken_anchors`), but never before `base`.
     - The others follow the script's lines in order (each starts as a new line begins), or, if there
       aren't enough lines, are spread evenly between their neighbors.
     - Finally, no two elements start closer than 0.25 s apart.
@@ -424,6 +472,8 @@ def element_times(cards: list[dict], words: list[dict], lines: list[str], base: 
                 index = resolve_cue(cue, script)
                 if index is not None:
                     anchors[i, key] = words[index]["start"] - CUE_LEAD
+        for element, index in spoken_anchors(cards, lines, set(anchors)).items():
+            anchors[element] = max(base, words[index]["start"] - CUE_LEAD)
     line_starts = sorted({w["start"] - CUE_LEAD for w, prev in zip(words, [None] + words)
                           if prev is None or prev["line"] != w["line"]})
     if early_lines_at_base:
@@ -465,7 +515,10 @@ def element_times(cards: list[dict], words: list[dict], lines: list[str], base: 
 
 # ---------- Drawing: fitting a card into the space it has ----------
 
-SCALES = (1.0, 0.92, 0.84, 0.76, 0.68, 0.6)
+# Cards are drawn as big as fits their space, from 1.8x their written size down. Text never goes under
+# drawing.MIN_TEXT pixels; a card that only fits with smaller text is shrunk as a last resort, and
+# autoproduce refuses it (see `fits`).
+SCALES = (1.8, 1.7, 1.6, 1.5, 1.4, 1.3, 1.2, 1.1, 1.0, 0.9, 0.8)
 
 
 def pieces_box(pieces: list[Piece]) -> tuple[float, float, float, float]:
@@ -473,20 +526,27 @@ def pieces_box(pieces: list[Piece]) -> tuple[float, float, float, float]:
             max(p.x + p.image.width for p in pieces), max(p.y + p.image.height for p in pieces))
 
 
-def draw_scaled(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], bool]:
-    """Draw a card at the biggest of SCALES that fits width × max_height. Returns (pieces, fitted):
-    `fitted` is False if even the smallest size was too big (the pieces are then at the smallest size)."""
+def card_scales(card: dict) -> list[float]:
+    top = getattr(card_types()[card["type"]], "MAX_SCALE", SCALES[0])
+    return [s for s in SCALES if s <= top] or [SCALES[-1]]
+
+
+def draw_scaled(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], bool, int | None]:
+    """Draw a card at the biggest of its scales that fits width × max_height. Returns (pieces, fitted,
+    smallest text in pixels): `fitted` is False if even the smallest size was too big (the pieces are
+    then at the smallest size)."""
     module = card_types()[card["type"]]
     layout = used_layout(card)
     keys = {key for key, _ in card_elements(card)}
-    for scale in SCALES:
-        pieces = [p for p in module.draw(card["content"], layout, Kit(width, scale, colors)) if p and p.key in keys]
+    for scale in card_scales(card):
+        kit = Kit(width, scale, colors)
+        pieces = [p for p in module.draw(card["content"], layout, kit) if p and p.key in keys]
         if not pieces:
-            return [], True
+            return [], True, None
         left, top, right, bottom = pieces_box(pieces)
         if bottom - top <= max_height and left >= 0 and right <= width:
-            return pieces, True
-    return pieces, False
+            return pieces, True, kit.smallest
+    return pieces, False, kit.smallest
 
 
 def fits(card: dict, width: int, max_height: int, colors: dict) -> bool:
@@ -495,10 +555,20 @@ def fits(card: dict, width: int, max_height: int, colors: dict) -> bool:
     return draw_scaled(card, width, max_height, colors)[1]
 
 
+def text_size(card: dict, width: int, max_height: int, colors: dict) -> int | None:
+    """The smallest text on the card, in pixels, as it ends up in width × max_height (after any last-resort
+    shrinking). None if the card has no text."""
+    pieces, fitted, smallest = draw_scaled(card, width, max_height, colors)
+    if fitted or smallest is None or not pieces:
+        return smallest
+    left, top, right, bottom = pieces_box(pieces)
+    return int(smallest * min(1.0, max_height / max(1, bottom - top), width / max(1, right - min(0, left))))
+
+
 def prepare(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], int]:
     """Draw a card's parts so that together they fit in width × max_height. Returns (pieces, height).
-    Tries the normal size first, then smaller sizes; as a last resort shrinks the finished pieces."""
-    pieces, _ = draw_scaled(card, width, max_height, colors)
+    Tries the biggest size first, then smaller sizes; as a last resort shrinks the finished pieces."""
+    pieces, _, _ = draw_scaled(card, width, max_height, colors)
     if not pieces:
         return [], 0
     left, top, right, bottom = pieces_box(pieces)

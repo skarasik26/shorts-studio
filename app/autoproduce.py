@@ -14,8 +14,10 @@ Three commands (run from the repo folder):
 never becomes a project. It refuses a plan when:
 - a card's type, field, layout or entrance is unknown, or saving it would drop or change anything
 - a card doesn't fit its area (with every layout "Auto" might pick)
-- a cue is set (cues stay empty so parts appear as each new script line starts)
-- a section has more card parts than script lines after its title
+- a cue is set (cues stay empty: parts appear as their text is said, or as each new script line starts)
+- a section has more card parts that aren't said word for word than script lines after its title
+- it breaks the 3-second rule (render.beat_problems): nothing new for over 3 s, the hook not changing
+  within 2.5 s, or over 6 s with only the cards' motion beats moving
 - the estimated length is outside the channel's target (68-78 s)
 - a fact has no source with a URL and a date checked, or a sentence names a price or year with no
   matching fact (a price or year needs two sources)
@@ -285,10 +287,15 @@ def check_fit(sections: list[dict], settings: dict, wpm: float, problems: list[s
         usable = len(starts)
         if placed["header"]["kind"] == "numbered":
             usable = sum(1 for s in starts if s >= placed["title_at"] + cards.FALLBACK_DELAY)
-        parts = sum(len(cards.card_elements(c)) for c in cards.section_cards(placed))
+        # Parts whose text is said out loud (headline phrases, bullets, ...) appear on their words, so
+        # they don't need a line of their own.
+        drawn = cards.section_cards(placed)
+        spoken = len(cards.spoken_anchors(drawn, section["lines"]))
+        parts = sum(len(cards.card_elements(c)) for c in drawn) - spoken
         if parts > usable:
-            problems.append(f"Section {section['name']!r}: its cards have {parts} parts but only {usable} script "
-                            f"line(s) after the title. Give each part its own line (or trim the card).")
+            problems.append(f"Section {section['name']!r}: its cards have {parts} parts that aren't said word for "
+                            f"word but only {usable} script line(s) after the title. Give each part its own line "
+                            "(or trim the card).")
         # Every layout Auto might pick, in every combination with the other card.
         choices = [[c["layout"]] if c["layout"] != "auto" else cards.fitting_layouts(c) for c in section["cards"]]
         for combo in itertools.product(*choices):
@@ -300,6 +307,8 @@ def check_fit(sections: list[dict], settings: dict, wpm: float, problems: list[s
                     problems.append(f"Section {section['name']!r}: the {timed['card']['type']} card doesn't fit "
                                     f"its area in the {cards.used_layout(timed['card'])!r} layout. Shorten it, "
                                     "or use fewer rows.")
+    # The 3-second rule (render.beat_problems), on the estimated timing.
+    problems.extend(render.beat_problems(timeline))
     return timeline["sections"]
 
 

@@ -86,6 +86,21 @@ def fit_text(text: str, kind: str, size: int, max_width: float, max_lines: int) 
     return lines, size
 
 
+def luminance(color: tuple[int, int, int]) -> float:
+    """How bright a color looks to the eye (0 = black, 1 = white), as the web's contrast rules measure it."""
+    def channel(v: int) -> float:
+        v = v / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    r, g, b = (channel(v) for v in color)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast(a: tuple[int, int, int], b: tuple[int, int, int]) -> float:
+    """The contrast ratio of two colors, from 1 (the same) to 21 (black on white). 4.5 or more reads well."""
+    light, dark = sorted((luminance(a), luminance(b)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
 def rgba(color: tuple[int, int, int], alpha: float = 1.0) -> tuple[int, int, int, int]:
     return (*color, round(255 * motion.clamp(alpha)))
 
@@ -132,21 +147,36 @@ def is_icon(name: str) -> bool:
 
 # ---------- A small toolbox handed to every card's draw function ----------
 
+MIN_TEXT = 44   # the smallest card text, in pixels on the 1080-wide video: still readable on a phone
+
 class Kit:
     """What a card needs to draw itself: the width it has, a size multiplier, the theme's colors,
     and helpers that make small transparent images ("tiles") of text, boxes and icons.
 
     Sizes in card files are written for the normal size; `u(...)` scales them, so the engine can
-    shrink a card that's too tall for the space it has.
+    draw a card bigger or smaller to suit the space it has.
+    Text is never drawn smaller than MIN_TEXT pixels (readable on a phone), whatever the scale.
+    `smallest` remembers the smallest text size this kit drew, so the engine can check it.
     """
 
     def __init__(self, width: int, scale: float, colors: dict):
         self.width = width
         self.scale = scale
         self.colors = colors
+        self.smallest = None
 
     def u(self, size: float) -> int:
         return max(1, round(size * self.scale))
+
+    def px(self, kind: str, size: float) -> int:
+        """The pixel size text of this kind is drawn at: scaled, and never below MIN_TEXT (icons excepted)."""
+        return self.u(size) if kind == "icon" else max(MIN_TEXT, self.u(size))
+
+    def on(self, fill: str):
+        """The color for text or an icon drawn on a fill of theme color `fill`: the theme's text color or its
+        dark outline color, whichever stands out more (light text on a light accent is hard to read)."""
+        best = max(("text", "outline"), key=lambda name: contrast(self.colors[name], self.colors[fill]))
+        return self.color(best)
 
     def color(self, name: str, alpha: float = 1.0):
         return rgba(self.colors[name], alpha)
@@ -155,16 +185,20 @@ class Kit:
         return rgba(mix(self.colors[a], self.colors[b], share_of_b), alpha)
 
     def font(self, kind: str, size: float):
-        return font(kind, self.u(size))
+        """The font to draw with (so it counts toward `smallest`)."""
+        px = self.px(kind, size)
+        if kind != "icon":
+            self.smallest = px if self.smallest is None else min(self.smallest, px)
+        return font(kind, px)
 
     def length(self, text: str, kind: str, size: float) -> float:
-        return font(kind, self.u(size)).getlength(text)
+        return font(kind, self.px(kind, size)).getlength(text)
 
     def wrap(self, text: str, kind: str, size: float, max_width: float) -> list[str]:
-        return wrap(text, kind, self.u(size), max_width)
+        return wrap(text, kind, self.px(kind, size), max_width)
 
     def shorten(self, text: str, kind: str, size: float, max_width: float) -> str:
-        return shorten(text, kind, self.u(size), max_width)
+        return shorten(text, kind, self.px(kind, size), max_width)
 
     def canvas(self, width: float, height: float) -> Image.Image:
         return Image.new("RGBA", (max(1, round(width)), max(1, round(height))), (0, 0, 0, 0))
@@ -178,7 +212,7 @@ class Kit:
 
     def text(self, draw: ImageDraw.ImageDraw, x: float, baseline: float, text: str, kind: str, size: float, fill) -> float:
         """Draw text with its left end at (x, baseline). Returns its width."""
-        f = font(kind, self.u(size))
+        f = self.font(kind, size)
         draw.text((round(x), round(baseline)), text, font=f, fill=fill, anchor="ls")
         return f.getlength(text)
 
@@ -193,4 +227,4 @@ class Kit:
 
     def cap_height(self, kind: str, size: float) -> int:
         """How tall a capital letter is: used to center text vertically in boxes."""
-        return -font(kind, self.u(size)).getbbox("H", anchor="ls")[1]
+        return -font(kind, self.px(kind, size)).getbbox("H", anchor="ls")[1]

@@ -55,10 +55,11 @@ SAFE = (70, 100, 950, 1600)
 # Where cards go: between the header and the captions, inside the safe zone. This is the area under a
 # numbered header with a one-line title; it starts higher under a section name, and higher still in
 # sections with no header (Hook, Outro), where the card leads. See `card_area`.
-CARD_AREA = (70, 700, 950, 1390)
+CARD_AREA = (70, 680, 950, 1390)
 CARD_TOP_NO_HEADER = 290      # just under the progress bar
-CARD_GAP_UNDER_HEADER = 100   # from the header's last baseline to the top of the cards
-CARD_MARGIN = 14              # room inside the area for a pop's small overshoot
+CARD_GAP_UNDER_HEADER = 80    # from the header's last baseline to the top of the cards
+CARD_MARGIN = 34              # room at the sides of the area for a pop's small overshoot and the motion beats' push-in
+CARD_MARGIN_Y = 20            # the same above and below (cards are wider than tall, so they grow less up and down)
 CARD_STACK_GAP = 30           # between two stacked cards
 
 THEMES_DIR = Path(__file__).parent / "themes"
@@ -353,6 +354,15 @@ def put(canvas: Image.Image, tile: Image.Image, x: float, y: float, alpha: float
 
 # ---------- The timeline ----------
 
+# The 3-second rule: viewers scroll away from a still picture, so something on screen must change at
+# least every MAX_STILL seconds, and the hook must change again within its first HOOK_CHANGE_BY seconds.
+# Captions don't count (they always move). See `beat_problems`.
+MAX_STILL = 3.0
+HOOK_CHANGE_BY = 2.5
+# Motion beats fill the gaps between card parts, but a moving picture with nothing new gets dull too:
+# a new card part (or header, or section) must still come at least every MAX_MOTION_ONLY seconds.
+MAX_MOTION_ONLY = 6.0
+
 def section_header(name: str, style: str, next_number: int) -> dict:
     """What a section shows at the top. {"kind": "none" | "numbered" | "named", "number", "title"}.
 
@@ -429,6 +439,37 @@ def timed_cards(section: dict) -> list[dict]:
             for card, when in zip(found, times)]
 
 
+def section_changes(section: dict) -> list[dict]:
+    """What appears on screen in this section and when, besides captions and motion beats:
+    [{"t", "what": "section" | "header" | "title" | "card"}]."""
+    changes = [{"t": section["start"], "what": "section"}]
+    if section["header"]["kind"] != "none":
+        changes.append({"t": section["start"] + motion.BEAT, "what": "header"})
+    if section["header"]["kind"] == "numbered" and section["header"]["title"]:
+        changes.append({"t": section["title_at"], "what": "title"})
+    for timed in section.get("cards", []):
+        for t in timed["times"].values():
+            if section["start"] <= t < section["end"]:
+                changes.append({"t": t, "what": "card"})
+    return sorted(changes, key=lambda c: c["t"])
+
+
+def motion_beats(section: dict) -> list[float]:
+    """When the section's cards push in or shift (motion.card_pose): in every stretch longer than
+    MAX_STILL seconds with nothing new, once the first card part is on screen, spaced at most
+    motion.BEAT_EVERY seconds apart. So a section can keep moving without a new card part every 3 s."""
+    shown = [c["t"] for c in section_changes(section) if c["what"] == "card"]
+    if not shown:
+        return []
+    times = sorted({c["t"] for c in section_changes(section) if c["t"] >= shown[0]} | {section["end"]})
+    beats = []
+    for a, b in zip(times, times[1:]):
+        if b - a > MAX_STILL:
+            n = math.ceil((b - a) / motion.BEAT_EVERY) - 1
+            beats += [a + (b - a) * k / (n + 1) for k in range(1, n + 1)]
+    return beats
+
+
 def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | None = None,
                   brand_settings: dict | None = None) -> dict:
     """Add headers, title times, and caption groups to a list of sections.
@@ -448,6 +489,7 @@ def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | No
         section["title_at"] = (title_time(section) if section["header"]["kind"] == "numbered"
                                else section["start"] + motion.BEAT)
         section["cards"] = timed_cards(section)
+        section["beats"] = motion_beats(section)
     return {
         "duration": sections[-1]["end"] if sections else 0.0,
         "sections": sections,
@@ -568,6 +610,69 @@ def length_check(duration: float) -> dict:
     return {"level": "ok", "text": ""}
 
 
+# ---------- The 3-second rule ----------
+# (MAX_STILL and HOOK_CHANGE_BY are set at the top of the timeline code.) A "change" is a section
+# starting, a header or title appearing, a card part coming in, or a motion beat.
+
+
+def visual_changes(timeline: dict) -> list[dict]:
+    """Every moment something visibly changes on screen (besides captions), in time order:
+    [{"t": seconds, "section": name, "what": "section" | "header" | "title" | "card" | "motion"}].
+    "motion" is a motion beat: the cards pushing in or shifting (see motion_beats)."""
+    changes = []
+    for section in timeline["sections"]:
+        changes += [{**c, "section": section["name"]} for c in section_changes(section)]
+        changes += [{"t": t, "section": section["name"], "what": "motion"} for t in section.get("beats", [])]
+    return sorted(changes, key=lambda c: c["t"])
+
+
+def card_part_count(timeline: dict) -> int:
+    """How many card parts come in over the whole video (motion beats aside)."""
+    return sum(1 for c in visual_changes(timeline) if c["what"] == "card")
+
+
+def still_stretches(timeline: dict, limit: float = MAX_STILL, motion_counts: bool = True) -> list[dict]:
+    """The stretches longer than `limit` seconds where nothing new appears (captions aside):
+    [{"start", "end", "seconds", "section"}], with the section the stretch starts in.
+    With motion_counts=False, motion beats don't count as something new."""
+    changes = [c for c in visual_changes(timeline) if motion_counts or c["what"] != "motion"]
+    stills = []
+    ends = [c["t"] for c in changes[1:]] + [timeline["duration"]]
+    for change, end in zip(changes, ends):
+        if end - change["t"] > limit + 1e-6:
+            stills.append({"start": round(change["t"], 2), "end": round(end, 2),
+                           "seconds": round(end - change["t"], 2), "section": change["section"]})
+    return stills
+
+
+def hook_changes_in_time(timeline: dict, by: float = HOOK_CHANGE_BY) -> bool:
+    """Whether the first section shows something new again by `by` seconds into the video, after the first
+    thing appears (e.g. the hook's headline building up phrase by phrase)."""
+    if not timeline["sections"]:
+        return True
+    first = timeline["sections"][0]
+    times = sorted({round(c["t"], 3) for c in visual_changes(timeline)
+                    if c["section"] == first["name"] and c["t"] > first["start"]})
+    return len(times) >= 2 and times[1] <= first["start"] + by
+
+
+def beat_problems(timeline: dict) -> list[str]:
+    """The 3-second rule, in plain words: an empty list when the video keeps moving."""
+    problems = []
+    if not hook_changes_in_time(timeline):
+        problems.append(f"The hook doesn't change within its first {HOOK_CHANGE_BY:g} seconds: split its headline "
+                        "into short phrases, or start a second card part on a word said early.")
+    for still in still_stretches(timeline):
+        problems.append(f"Nothing new appears for {still['seconds']:.1f} s in {still['section']!r} "
+                        f"({still['start']:.1f}-{still['end']:.1f} s into the video): add a card part on a line "
+                        f"or word said there (at most {MAX_STILL:g} s apart).")
+    for still in still_stretches(timeline, MAX_MOTION_ONLY, motion_counts=False):
+        problems.append(f"No new card part for {still['seconds']:.1f} s in {still['section']!r} "
+                        f"({still['start']:.1f}-{still['end']:.1f} s; only the cards' slow push-ins move): add a card "
+                        f"part there (at most {MAX_MOTION_ONLY:g} s apart), or a second card.")
+    return problems
+
+
 def timeline_summary(timeline: dict) -> dict:
     """The parts of the timeline the Render page shows (no word lists)."""
     return {
@@ -577,6 +682,7 @@ def timeline_summary(timeline: dict) -> dict:
         "missing": timeline["missing"],
         "settings": timeline["settings"],
         "length": length_check(timeline["duration"]),
+        "beats": beat_problems(timeline),
     }
 
 
@@ -768,6 +874,15 @@ def draw_cards(scene, canvas: Image.Image, t: float) -> None:
                 layer = Image.new("RGBA", (area[2] - area[0], area[3] - area[1]), (0, 0, 0, 0))
             put(layer, image, x, y, look["alpha"])
     if layer is not None:
+        # Motion beats: the whole group pushes in (grows around its middle) or shifts up a little.
+        scale, up = motion.card_pose(t, section.get("beats", []))
+        if scale != 1 or up:
+            # Move it on a layer the size of the area, so the move can't carry anything outside it.
+            w, h = round(layer.width * scale), round(layer.height * scale)
+            moved = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+            put(moved, layer.resize((w, h), Image.Resampling.BICUBIC) if scale != 1 else layer,
+                (layer.width - w) / 2, (layer.height - h) / 2 - up)
+            layer = moved
         put(canvas, layer, area[0], area[1], leaving)
 
 
@@ -831,7 +946,7 @@ class Scene:
         app/autoproduce.py checks that cards fit with this too."""
         area = card_area(self, section)
         width = area[2] - area[0] - 2 * CARD_MARGIN
-        room = area[3] - area[1] - 2 * CARD_MARGIN
+        room = area[3] - area[1] - 2 * CARD_MARGIN_Y
         drawn = [(timed, *cards.prepare(timed["card"], width, room, self.colors), room) for timed in section["cards"]]
         drawn = [item for item in drawn if item[1]]
         gaps = CARD_STACK_GAP * max(0, len(drawn) - 1)
@@ -843,18 +958,18 @@ class Scene:
         return area, width, room, drawn
 
     def placed_cards(self, section: dict):
-        """The section's cards drawn and stacked in its card area, worked out once per section:
-        (area, [(timed card, pieces, top inside the area), ...]).
+        """The section's cards drawn and stacked in its card area, centered up and down, worked out once
+        per section: (area, [(timed card, pieces, top inside the area), ...]).
         Two cards that don't both fit at full size share the room in proportion to their full heights."""
         if section["id"] not in self._placed:
             area, width, room, drawn = self.card_rooms(section)
-            stacked, y = [], CARD_MARGIN
+            stacked, y = [], CARD_MARGIN_Y
             for timed, pieces, height, _ in drawn:
                 if pieces:
                     stacked.append([timed, pieces, y])
                     y += height + CARD_STACK_GAP
-            if section["header"]["kind"] == "none" and stacked:  # no header: the cards lead, centered
-                shift = max(0, (room - (y - CARD_STACK_GAP - CARD_MARGIN)) / 2)
+            if stacked:  # centered in the space between the header (or top bar) and the captions
+                shift = max(0, (room - (y - CARD_STACK_GAP - CARD_MARGIN_Y)) / 2)
                 for item in stacked:
                     item[2] += shift
             self._placed[section["id"]] = (area, stacked)
@@ -979,6 +1094,7 @@ def render_video(project_id: str, on_progress=lambda stage, done, total: None) -
         "background": theme["variation"],
         "look": look,
         "length": length_check(duration),
+        "beats": beat_problems(timeline),
         "rendered": projects.now(),
     }
     projects.write_json(folder / "render.json", result)

@@ -42,6 +42,15 @@ def elements(content: dict, layout: str) -> list[tuple[str, str]]:
     return out
 
 
+def said(content: dict, layout: str) -> dict:
+    """Parts you'd say out loud, so each appears as you say it."""
+    out = {f"icon-{i}": item["label"] for i, item in enumerate(content["icons"]) if item["label"]}
+    out.update({f"bullet-{i}": b for i, b in enumerate(content["bullets"])})
+    if content["heading"]:
+        out["heading"] = content["heading"]
+    return out
+
+
 def icon_colors(kit) -> list:
     return [kit.color("accent"), kit.color("success"), kit.mixed("glow_2", "text", 0.55), kit.color("text")]
 
@@ -85,7 +94,7 @@ def bullet_tile(kit, text: str, width: float, layout: str, i: int):
     if len(lines) > 2:
         lines = [lines[0], kit.shorten(" ".join(lines[1:]), "card", TEXT_SIZE, width - text_left)]
     lines = [kit.shorten(l, "card", TEXT_SIZE, width - text_left) for l in lines]
-    line_h = kit.u(TEXT_SIZE) * LINE_HEIGHT
+    line_h = kit.px("card", TEXT_SIZE) * LINE_HEIGHT
     tile = kit.canvas(width, line_h * len(lines))
     draw = ImageDraw.Draw(tile)
     cap = kit.cap_height("card", TEXT_SIZE)
@@ -97,8 +106,8 @@ def bullet_tile(kit, text: str, width: float, layout: str, i: int):
 
 def heading_tile(kit, text: str, width: float):
     text = kit.shorten(text.upper(), "card_bold", 24, width)
-    tile = kit.canvas(width, kit.u(40))
-    kit.text(ImageDraw.Draw(tile), 0, kit.u(30), text, "card_bold", 24, kit.color("accent"))
+    tile = kit.canvas(width, kit.px("card_bold", 24) * 1.3)
+    kit.text(ImageDraw.Draw(tile), 0, kit.cap_height("card_bold", 24) + kit.u(4), text, "card_bold", 24, kit.color("accent"))
     return tile
 
 

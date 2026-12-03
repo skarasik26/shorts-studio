@@ -1,7 +1,9 @@
 """Headline card: big text with one highlighted word (or phrase), and optional numbered circles or chips.
 
 Like the reference's Hook: "5 ways to actually use" with "Claude" in the accent color, and ①②③④⑤ under it.
-Elements: the headline, the highlighted word (so it can pop when you say it), then each circle or chip.
+Elements: the headline in short phrases (up to 3 words, split after punctuation), so it builds up as you
+say it; the highlighted word(s); then each circle or chip. The first phrase is "text", the next ones
+"text-1", "text-2", ... Each phrase and the highlight appear as you say them (see `said`).
 """
 
 from PIL import ImageDraw
@@ -27,6 +29,9 @@ SAMPLE = {"text": "5 ways to actually use Claude", "highlight": "Claude",
 
 TEXT_SIZE, HIGHLIGHT_SIZE, LINE_GAP = 116, 150, 1.14
 CIRCLE, CHIP_TEXT = 100, 34
+MAX_SCALE = 1.1          # the headline is already big: it doesn't grow much more
+PHRASE_WORDS = 3         # the headline appears a few words at a time
+PHRASE_END = tuple(".,:;!?…—")
 
 
 def bare(word: str) -> str:
@@ -50,23 +55,65 @@ def layout_fits(content: dict, layout: str) -> bool:
     return True
 
 
+def phrases(content: dict) -> list[list[int]]:
+    """The headline's words outside the highlight, in short phrases: [[word index, ...], ...].
+    A phrase ends after punctuation, at the highlight, or after PHRASE_WORDS words."""
+    found, words = find_highlight(content), content["text"].split()
+    lit = set(range(*found)) if found else set()
+    groups, current = [], []
+    for i, word in enumerate(words):
+        if i in lit:
+            if current:
+                groups.append(current)
+            current = []
+            continue
+        current.append(i)
+        if len(current) >= PHRASE_WORDS or word.endswith(PHRASE_END):
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    # A lone last word reads better joined to the phrase before it ("use / Claude every / day" → "every day").
+    if len(groups) > 1 and len(groups[-1]) == 1 and groups[-2][-1] + 1 == groups[-1][0] \
+            and not words[groups[-2][-1]].endswith(PHRASE_END) and len(groups[-2]) < PHRASE_WORDS + 1:
+        groups[-2] += groups.pop()
+    return groups
+
+
+def phrase_key(n: int) -> str:
+    return "text" if n == 0 else f"text-{n}"
+
+
+def said(content: dict, layout: str) -> dict:
+    """The phrases and the highlight, as you'd say them: each appears when you do."""
+    words, found = content["text"].split(), find_highlight(content)
+    out = {phrase_key(n): " ".join(words[i] for i in group) for n, group in enumerate(phrases(content))}
+    if found:
+        out["highlight"] = " ".join(words[found[0]:found[1]])
+    if content["marks_style"] == "chips":  # chips are words ("A faster way"); numbered circles aren't said
+        out.update({f"mark-{i}": mark for i, mark in enumerate(content["marks"])})
+    return out
+
+
 def elements(content: dict, layout: str) -> list[tuple[str, str]]:
     found, words = find_highlight(content), content["text"].split()
     out = []
-    if words and (not found or found[1] - found[0] < len(words)):
-        out.append(("text", "Headline"))
+    for n, group in enumerate(phrases(content)):
+        out.append((phrase_key(n), "Headline: " + " ".join(words[i] for i in group)))
+    # Keep the parts in reading order: the highlight goes where it sits in the headline.
     if found:
-        out.append(("highlight", "Highlight: " + " ".join(words[found[0]:found[1]])))
+        before = sum(1 for group in phrases(content) if group[0] < found[0])
+        out.insert(before, ("highlight", "Highlight: " + " ".join(words[found[0]:found[1]])))
     kind = "Circle" if content["marks_style"] == "circles" else "Chip"
     out += [(f"mark-{i}", f"{kind}: {mark}") for i, mark in enumerate(content["marks"])]
     return out
 
 
-def flow(kit, words: list[tuple[str, bool]], size: float, max_width: float) -> list[list[tuple[str, bool]]]:
-    """Wrap (word, highlighted) pairs into lines that fit max_width."""
+def flow(kit, words: list[tuple], size: float, max_width: float) -> list[list[tuple]]:
+    """Wrap (word index, word, highlighted) items into lines that fit max_width."""
     lines, current = [], []
     for item in words:
-        attempt = " ".join(w for w, _ in current + [item])
+        attempt = " ".join(w for _, w, _ in current + [item])
         if current and kit.length(attempt, "title", size) > max_width:
             lines.append(current)
             current = []
@@ -80,40 +127,44 @@ def draw(content: dict, layout: str, kit) -> list:
     found = find_highlight(content)
     lit = set(range(*found)) if found else set()
     align = "left" if layout == "left" else "center"
-    normal_canvas, lit_canvas = kit.canvas(width, 1400), kit.canvas(width, 1400)
+    groups = phrases(content)
+    group_of = {i: n for n, group in enumerate(groups) for i in group}
+    phrase_canvases = [kit.canvas(width, 1400) for _ in groups]
+    lit_canvas = kit.canvas(width, 1400)
     normal, accent = kit.color("text"), kit.color("accent")
     y = 0.0
 
-    def place_lines(lines, size, canvas_for, baseline_y):
-        """Draw lines of (word, highlighted) at a size; returns the next baseline."""
+    def place_lines(lines, size, baseline_y):
+        """Draw lines of (word index, word, highlighted) at a size; returns the next baseline."""
         space = kit.length(" ", "title", size)
         for line in lines:
-            line_width = sum(kit.length(w, "title", size) for w, _ in line) + space * (len(line) - 1)
+            line_width = sum(kit.length(w, "title", size) for _, w, _ in line) + space * (len(line) - 1)
             x = 0 if align == "left" else (width - line_width) / 2
             baseline_y += kit.cap_height("title", size)
-            for w, is_lit in line:
-                canvas = canvas_for(is_lit)
+            for i, w, is_lit in line:
+                canvas = lit_canvas if is_lit else phrase_canvases[group_of[i]]
                 x += kit.text(ImageDraw.Draw(canvas), x, baseline_y, w, "title", size,
                               accent if is_lit else normal) + space
-            baseline_y += kit.u(size) * (LINE_GAP - 0.72)
+            baseline_y += kit.px("title", size) * (LINE_GAP - 0.72)
         return baseline_y
 
     if layout == "spotlight" and found and (found[0] == 0 or found[1] == len(words)):
-        rest = [(w, False) for i, w in enumerate(words) if i not in lit]
-        big = [(w, True) for i, w in enumerate(words) if i in lit]
+        rest = [(i, w, False) for i, w in enumerate(words) if i not in lit]
+        big = [(i, w, True) for i, w in enumerate(words) if i in lit]
         blocks = [big, rest] if found[0] == 0 else [rest, big]
         for block in blocks:
             if not block:
                 continue
-            size = HIGHLIGHT_SIZE if block[0][1] else TEXT_SIZE
+            size = HIGHLIGHT_SIZE if block[0][2] else TEXT_SIZE
             lines = fit_lines(kit, block, size, width, 3)
-            y = place_lines(lines[0], lines[1], lambda is_lit: lit_canvas if is_lit else normal_canvas, y)
+            y = place_lines(lines[0], lines[1], y)
             y += kit.u(14)
     else:
-        lines = fit_lines(kit, [(w, i in lit) for i, w in enumerate(words)], TEXT_SIZE, width, 4)
-        y = place_lines(lines[0], lines[1], lambda is_lit: lit_canvas if is_lit else normal_canvas, y)
+        lines = fit_lines(kit, [(i, w, i in lit) for i, w in enumerate(words)], TEXT_SIZE, width, 4)
+        y = place_lines(lines[0], lines[1], y)
 
-    pieces = [piece("text", normal_canvas), piece("highlight", lit_canvas)]
+    pieces = [piece(phrase_key(n), canvas) for n, canvas in enumerate(phrase_canvases)]
+    pieces.append(piece("highlight", lit_canvas))
     y += kit.u(56)
     pieces += draw_marks(content, kit, align, y)
     return pieces
@@ -123,7 +174,7 @@ def fit_lines(kit, words, size, width, max_lines):
     """Shrink the text until it fits in max_lines lines. Returns (lines, size)."""
     while True:
         lines = flow(kit, words, size, width)
-        too_wide = any(kit.length(" ".join(w for w, _ in line), "title", size) > width for line in lines)
+        too_wide = any(kit.length(" ".join(w for _, w, _ in line), "title", size) > width for line in lines)
         if (len(lines) <= max_lines and not too_wide) or size <= 40:
             return lines[:max_lines], size
         size *= 0.92

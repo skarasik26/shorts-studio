@@ -36,7 +36,7 @@ SAMPLE = {
 # Examples for layouts the main sample doesn't fill (used by the tests, so every layout gets drawn).
 LAYOUT_SAMPLES = {"before_after": {**SAMPLE, "before": ["def average(nums):", "    return sum(nums) / len(nums)"]}}
 
-CODE_SIZE, MIN_CODE_SIZE, LINE_HEIGHT = 33, 20, 1.85
+CODE_SIZE, MIN_CODE_SIZE, LINE_HEIGHT = 33, 20, 1.55
 PAD, BAR, RADIUS = 40, 64, 22
 
 KEYWORDS = set("""def return if elif else not and or in is for while import from as class try except finally
@@ -100,7 +100,7 @@ def code_size(kit, lines: list[str], max_width: float) -> float:
 def draw_line(kit, line: str, size: float, max_width: float, colors: dict | None, plain=None):
     """One line of code on its own tile. `colors` for syntax colors, or `plain` for one color."""
     line = kit.shorten(line, "code", size, max_width)
-    canvas = kit.canvas(max_width, kit.u(size) * LINE_HEIGHT)
+    canvas = kit.canvas(max_width, kit.px("code", size) * LINE_HEIGHT)
     draw = ImageDraw.Draw(canvas)
     baseline = canvas.height / 2 + kit.cap_height("code", size) / 2
     x = 0.0
@@ -132,9 +132,9 @@ def _badge(kit, text: str):
     width = kit.length(text, "card_bold", size) + kit.u(48) + kit.u(48) + kit.u(10)
     canvas = kit.box(width, height, height / 2, fill=kit.color("success"))
     draw = ImageDraw.Draw(canvas)
-    kit.icon(draw, kit.u(28) + kit.u(20), height / 2, "check", 36, kit.color("outline"))
+    kit.icon(draw, kit.u(28) + kit.u(20), height / 2, "check", 36, kit.on("success"))
     kit.text(draw, kit.u(28) + kit.u(48), height / 2 + kit.cap_height("card_bold", size) / 2, text, "card_bold",
-             size, kit.color("outline"))
+             size, kit.on("success"))
     return canvas
 
 
@@ -144,9 +144,9 @@ def draw_panel(kit, content, lines: list[tuple[int, str]], top: float, title: st
     width = kit.width
     inner = width - 2 * kit.u(PAD)
     size = code_size(kit, [l for _, l in lines], inner)
-    line_h = kit.u(size) * LINE_HEIGHT
-    body_top = kit.u(BAR) + kit.u(PAD) * 0.6
-    height = body_top + line_h * len(lines) + kit.u(PAD) * 0.8
+    line_h = kit.px("code", size) * LINE_HEIGHT
+    body_top = kit.u(BAR) + kit.u(PAD) * 0.45
+    height = body_top + line_h * len(lines) + kit.u(PAD) * 0.6
     pieces = []
     frame = window(kit, width, height, title, dark)
     if label:  # (text, color), e.g. ("AFTER", green)
@@ -174,9 +174,9 @@ def draw(content: dict, layout: str, kit) -> list:
         draw = ImageDraw.Draw(canvas)
         draw.text((kit.width - kit.u(PAD), kit.u(BAR) / 2), "BEFORE", font=kit.font("card_bold", 22),
                   fill=kit.color("muted"), anchor="rm")
-        kit.icon(draw, kit.width / 2, before_bottom + kit.u(40), "arrow-down", 44, kit.color("accent"))
+        kit.icon(draw, kit.width / 2, before_bottom + kit.u(32), "arrow-down", 44, kit.color("accent"))
         pieces.append(piece("before", canvas))
-        bottom = before_bottom + kit.u(80)
+        bottom = before_bottom + kit.u(64)
         if lines:
             after, bottom = draw_panel(kit, content, lines, bottom, content["file"], False, colors,
                                        label=("AFTER", kit.color("success")))
@@ -191,8 +191,8 @@ def draw(content: dict, layout: str, kit) -> list:
             size = code_size(kit, [l for _, l in lines], inner)
             panel, bottom = draw_panel(kit, content, lines, 0, title, True, None, plain=kit.color("muted"))
             pieces += [p for p in panel if p.frame]
-            line_h = kit.u(size) * LINE_HEIGHT
-            body_top = kit.u(BAR) + kit.u(PAD) * 0.6
+            line_h = kit.px("code", size) * LINE_HEIGHT
+            body_top = kit.u(BAR) + kit.u(PAD) * 0.45
             for row, (i, line) in enumerate(lines):
                 command = line.lstrip().startswith("$")
                 tile = kit.canvas(inner, line_h)
@@ -211,7 +211,7 @@ def draw(content: dict, layout: str, kit) -> list:
             pieces += panel
     if content["badge"]:
         tile = _badge(kit, content["badge"])
-        # The badge sits on the bottom-right corner of the window, half over its edge.
-        y = bottom - tile.height / 2 if bottom else 0
+        # The badge sits on the window's bottom-right corner, just over its edge (not over the last code line).
+        y = bottom - kit.u(28) if bottom else 0
         pieces.append(piece("badge", tile, kit.width - tile.width - kit.u(PAD) / 2, y))
     return pieces

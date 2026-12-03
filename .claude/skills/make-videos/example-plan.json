@@ -1,22 +1,43 @@
 {
   "title": "Stop rereading your notes",
   "topic": "Use an AI chat to quiz yourself from your own notes instead of rereading them",
-  "keywords": ["active recall", "self-quiz", "studying", "notes"],
+  "keywords": [
+    "active recall",
+    "self-quiz",
+    "studying",
+    "notes"
+  ],
   "format": "explainer",
   "template": "explainer",
   "series_label": "AI TIPS",
   "theme": "ocean",
   "outro_style": "question",
-  "tip": {"section": 3, "line": 0, "text": "Swap in a subject you're studying right now"},
+  "tip": {
+    "section": 3,
+    "line": 0,
+    "text": "Swap in a subject you're studying right now"
+  },
   "sections": [
     {
       "name": "Hook",
       "lines": [
-        "Stop rereading your notes before a test.",
-        "There's a faster way to study with AI, and it takes five minutes."
+        "Stop rereading your notes the night before a test.",
+        "There's a faster way to study with AI,",
+        "and it only takes about five minutes a day."
       ],
       "cards": [
-        {"type": "headline", "content": {"text": "Stop rereading your notes", "highlight": "rereading", "marks": [], "marks_style": "circles"}}
+        {
+          "type": "headline",
+          "content": {
+            "text": "Stop rereading your notes",
+            "highlight": "rereading",
+            "marks": [
+              "A faster way",
+              "Five minutes"
+            ],
+            "marks_style": "chips"
+          }
+        }
       ]
     },
     {
@@ -24,47 +45,114 @@
       "lines": [
         "Rereading feels productive, but it mostly tricks your brain.",
         "You recognize the words, so you think you know them.",
-        "Then the test asks you to recall them from nothing.",
-        "And that's a completely different skill you never practiced."
+        "But the test needs recall, pulling them up from nothing.",
+        "That's a different skill, and you never really practiced it."
       ],
       "cards": [
-        {"type": "bullets", "content": {"heading": "Why rereading fails", "bullets": ["Feels like learning", "Only builds recognition", "Tests need recall"], "icons": []}}
+        {
+          "type": "bullets",
+          "content": {
+            "heading": "Why rereading fails",
+            "bullets": [
+              "Feels productive",
+              "Tricks your brain",
+              "A different skill"
+            ],
+            "icons": []
+          }
+        },
+        {
+          "type": "icongrid",
+          "content": {
+            "heading": "",
+            "items": [
+              {
+                "icon": "eye",
+                "label": "Recognize"
+              },
+              {
+                "icon": "brain",
+                "label": "Recall"
+              }
+            ]
+          }
+        }
       ]
     },
     {
       "name": "How it works",
       "lines": [
-        "So paste your notes into a free AI chat and ask it to quiz you, one question at a time.",
-        "It asks, you answer from memory, and then it tells you exactly what you missed."
+        "So paste your notes into a free AI chat,",
+        "and type: quiz me, one question at a time.",
+        "You answer from memory, with no peeking at your notes,",
+        "and it tells you exactly what you got wrong, and why."
       ],
       "cards": [
-        {"type": "chat", "content": {"name": "AI", "messages": [
-          {"who": "me", "text": "Quiz me on these notes, one question at a time"},
-          {"who": "them", "text": "Question 1: what does the mitochondria do?"}
-        ]}}
+        {
+          "type": "chat",
+          "content": {
+            "name": "AI",
+            "messages": [
+              {
+                "who": "me",
+                "text": "Here are my notes"
+              },
+              {
+                "who": "me",
+                "text": "Quiz me, one question at a time"
+              },
+              {
+                "who": "them",
+                "text": "What do mitochondria do?"
+              },
+              {
+                "who": "them",
+                "text": "Close! They make energy."
+              }
+            ]
+          }
+        }
       ]
     },
     {
       "name": "Example",
       "lines": [
-        "Here's one it gave me from my biology notes.",
-        "What does the mitochondria do? A, it makes energy for the cell.",
+        "Here's the kind of question it asks from biology notes.",
+        "What does the mitochondria do? A, it makes energy the cell can use.",
         "Or B, it stores the cell's genetic code.",
-        "The answer is A, and if you got it wrong, it explains why before moving on."
+        "The answer is A, and if you miss it, it explains why before moving on."
       ],
       "cards": [
-        {"type": "quiz", "content": {"label": "Biology", "question": "What does the mitochondria do?", "options": ["Makes energy for the cell", "Stores the genetic code"], "answer": "1"}}
+        {
+          "type": "quiz",
+          "content": {
+            "label": "Biology",
+            "question": "What do mitochondria do?",
+            "options": [
+              "Make energy for the cell",
+              "Store the genetic code"
+            ],
+            "answer": "1"
+          }
+        }
       ]
     },
     {
       "name": "Outro",
       "lines": [
-        "Try this tonight with whatever you're studying.",
-        "Ten questions is enough to find your weak spots.",
-        "What subject are you going to try it on first? Tell me in the comments."
+        "Try this tonight with whatever you're studying for, even for ten minutes.",
+        "So which subject will you try it on first?",
+        "Tell me in the comments."
       ],
       "cards": [
-        {"type": "cta", "content": {"icon": "message-circle", "headline": "Which subject first?", "subline": "Tell me in the comments"}}
+        {
+          "type": "cta",
+          "content": {
+            "icon": "message-circle",
+            "headline": "Which subject will you try?",
+            "subline": "Tell me in the comments"
+          }
+        }
       ]
     }
   ],
@@ -72,8 +160,16 @@
     {
       "claim": "Claude and ChatGPT both have a free plan that can answer questions about text you paste in.",
       "sources": [
-        {"url": "https://www.anthropic.com/pricing", "title": "Anthropic pricing", "checked": "2026-12-03"},
-        {"url": "https://openai.com/chatgpt/pricing/", "title": "ChatGPT pricing", "checked": "2026-12-03"}
+        {
+          "url": "https://www.anthropic.com/pricing",
+          "title": "Anthropic pricing",
+          "checked": "2026-12-03"
+        },
+        {
+          "url": "https://openai.com/chatgpt/pricing/",
+          "title": "ChatGPT pricing",
+          "checked": "2026-12-03"
+        }
       ]
     }
   ]

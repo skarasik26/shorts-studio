@@ -28,6 +28,18 @@ SAMPLE = {"name": "Claude", "messages": [
 ]}
 
 TEXT_SIZE, LINE_HEIGHT, MAX_LINES = 37, 1.34, 5
+# The phone frame only suits a short chat (see layout_fits), so the tests draw it with this one.
+LAYOUT_SAMPLES = {"phone": {"name": "Claude", "messages": [
+    {"who": "me", "text": "Explain recursion simply"},
+    {"who": "them", "text": "A function that calls itself, on a smaller problem."}]}}
+PHONE_MAX_MESSAGES, PHONE_MAX_CHARS = 3, 90   # the phone frame takes room: it only suits a short chat
+
+
+def layout_fits(content: dict, layout: str) -> bool:
+    if layout == "phone":
+        shown = [m["text"] for _, m in messages(content)]
+        return len(shown) <= PHONE_MAX_MESSAGES and sum(len(t) for t in shown) <= PHONE_MAX_CHARS
+    return True
 
 
 def messages(content: dict) -> list[tuple[int, dict]]:
@@ -36,6 +48,11 @@ def messages(content: dict) -> list[tuple[int, dict]]:
 
 def elements(content: dict, layout: str) -> list[tuple[str, str]]:
     return [(f"message-{i}", ("Me: " if m["who"] == "me" else "Them: ") + m["text"][:32]) for i, m in messages(content)]
+
+
+def said(content: dict, layout: str) -> dict:
+    """Parts you'd say out loud, so each appears as you say it."""
+    return {f"message-{i}": m["text"] for i, m in messages(content)}
 
 
 def their_name(content: dict) -> str:
@@ -54,16 +71,16 @@ def bubble(kit, text: str, mine: bool, max_width: float, size: float = TEXT_SIZE
     """One chat bubble on its own tile."""
     pad_x, pad_y = kit.u(30), kit.u(22)
     lines = text_lines(kit, text, size, max_width - 2 * pad_x)
-    line_h = kit.u(size) * LINE_HEIGHT
+    line_h = kit.px("card", size) * LINE_HEIGHT
     width = max(kit.length(l, "card", size) for l in lines) + 2 * pad_x
-    height = line_h * len(lines) + 2 * pad_y - (line_h - kit.u(size) * 1.1)
+    height = line_h * len(lines) + 2 * pad_y - (line_h - kit.px("card", size) * 1.1)
     fill = kit.color("accent") if mine else kit.color("card_surface")
     outline = None if mine else kit.color("card_border")
     tile = kit.box(width, height, kit.u(26), fill=fill, outline=outline)
     draw = ImageDraw.Draw(tile)
     for row, line in enumerate(lines):
-        baseline = pad_y + row * line_h + kit.cap_height("card", size) + kit.u(size) * 0.12
-        kit.text(draw, pad_x, baseline, line, "card", size, kit.color("text"))
+        baseline = pad_y + row * line_h + kit.cap_height("card", size) + kit.px("card", size) * 0.12
+        kit.text(draw, pad_x, baseline, line, "card", size, kit.on("accent") if mine else kit.color("text"))
     return tile
 
 
@@ -92,9 +109,9 @@ def draw_phone(content: dict, kit) -> list:
     """Bubbles inside a phone outline with the other person's name at the top."""
     phone_w = min(kit.width, kit.u(600))
     left = (kit.width - phone_w) / 2
-    pad, header = kit.u(26), kit.u(118)
+    pad, header = kit.u(26), kit.u(104)
     bubbles, bottom = stack_bubbles(kit, content, left + pad, phone_w - 2 * pad, header + kit.u(24), 28)
-    height = max(kit.u(560), bottom + kit.u(60))
+    height = max(kit.u(440), bottom + kit.u(40))
     frame = kit.box(phone_w, height, kit.u(56), fill=kit.mixed("card_surface", "background", 0.45),
                     outline=kit.color("card_border"), line=kit.u(5))
     draw = ImageDraw.Draw(frame)
@@ -107,7 +124,7 @@ def draw_phone(content: dict, kit) -> list:
     name_w = kit.length(name, "card_bold", 28)
     x = (phone_w - (2 * r + kit.u(14) + name_w)) / 2
     draw.ellipse((x, cy - r, x + 2 * r, cy + r), fill=kit.color("accent"))
-    draw.text((x + r, cy), name[:1].upper(), font=kit.font("card_bold", 26), fill=kit.color("text"), anchor="mm")
+    draw.text((x + r, cy), name[:1].upper(), font=kit.font("card_bold", 26), fill=kit.on("accent"), anchor="mm")
     kit.text(draw, x + 2 * r + kit.u(14), cy + kit.cap_height("card_bold", 28) / 2, name, "card_bold", 28, kit.color("text"))
     draw.line((kit.u(4), header, phone_w - kit.u(5), header), fill=kit.color("card_border"), width=kit.u(2))
     first = bubbles[0].key if bubbles else "message-0"
@@ -122,17 +139,17 @@ def draw_thread(content: dict, kit) -> list:
     for i, m in messages(content):
         mine = m["who"] == "me"
         lines = text_lines(kit, m["text"], size, kit.width - text_left)
-        line_h = kit.u(size) * LINE_HEIGHT
+        line_h = kit.px("card", size) * LINE_HEIGHT
         height = max(avatar, kit.u(40) + line_h * len(lines))
         tile = kit.canvas(kit.width, height + kit.u(8))
         draw = ImageDraw.Draw(tile)
         draw.ellipse((0, 0, avatar - 1, avatar - 1), fill=kit.color("accent") if mine else kit.color("card_border"))
-        kit.icon(draw, avatar / 2, avatar / 2, "user" if mine else "bot", 34, kit.color("text"))
+        kit.icon(draw, avatar / 2, avatar / 2, "user" if mine else "bot", 34, kit.on("accent") if mine else kit.color("text"))
         name = "You" if mine else their_name(content)
         kit.text(draw, text_left, kit.cap_height("card_bold", 26), kit.shorten(name, "card_bold", 26, kit.width - text_left),
                  "card_bold", 26, kit.color("accent") if mine else kit.color("muted"))
         for row, line in enumerate(lines):
-            baseline = kit.u(40) + row * line_h + kit.cap_height("card", size) + kit.u(size) * 0.12
+            baseline = kit.u(40) + row * line_h + kit.cap_height("card", size) + kit.px("card", size) * 0.12
             kit.text(draw, text_left, baseline, line, "card", size, kit.color("text"))
         pieces.append(piece(f"message-{i}", tile, 0, y))
         y += height + kit.u(30)

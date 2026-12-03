@@ -30,7 +30,17 @@ SAMPLE = {"title": "Cover letter · draft 2", "intro": "Dear Hiring Manager,",
           "before": "I am extremely passionate and",
           "after": "I built three apps used by 2,000 students last year.", "stamp": "Still sounds like you"}
 
+LAYOUT_SAMPLES = {"side": {"title": "", "intro": "", "before": "Make it better", "after": "Cut it to 3 bullets",
+                           "stamp": "Clear ask"}}
 TEXT, PAD, LINE_HEIGHT = 34, 40, 1.5
+SIDE_MAX = 40   # side by side: each half is narrow, so only short text suits it
+
+
+def layout_fits(content: dict, layout: str) -> bool:
+    if layout == "side":
+        return bool(content["before"] and content["after"]) and \
+            max(len(content["before"]), len(content["after"])) <= SIDE_MAX
+    return True
 
 
 def elements(content: dict, layout: str) -> list[tuple[str, str]]:
@@ -54,7 +64,7 @@ def write(kit, draw, lines: list[str], x: float, top: float, color, size: float 
           highlight=None, strike=None) -> float:
     """Draw lines of text from `top`; returns the y under them. `highlight` puts a tinted band behind
     each line; `strike` draws a line through each."""
-    line_h = kit.u(size) * LINE_HEIGHT
+    line_h = kit.px("card", size) * LINE_HEIGHT
     cap = kit.cap_height("card", size)
     for row, line in enumerate(lines):
         y = top + row * line_h
@@ -97,11 +107,11 @@ def placeholder_lines(kit, draw, width: float, top: float) -> float:
 def stamp(kit, text: str):
     """The accent pill that lands on the document's corner."""
     size, height = 30, kit.u(70)
-    text = kit.shorten(text, "card_bold", size, kit.width * 0.6)
+    text = kit.shorten(text, "card_bold", size, kit.width * 0.9 - kit.u(64))
     width = kit.length(text, "card_bold", size) + kit.u(64)
     tile = kit.box(width, height, height / 2, fill=kit.color("accent"))
     kit.text(ImageDraw.Draw(tile), kit.u(32), height / 2 + kit.cap_height("card_bold", size) / 2, text, "card_bold",
-             size, kit.color("text"))
+             size, kit.on("accent"))
     return tile
 
 
@@ -132,7 +142,7 @@ def draw_inline(content: dict, kit) -> list:
     measure = ImageDraw.Draw(kit.canvas(1, 1))
     top = doc_head(kit, measure, content, width)
     before, after = text_lines(kit, content["before"], inner), text_lines(kit, content["after"], inner)
-    line_h = kit.u(TEXT) * LINE_HEIGHT
+    line_h = kit.px("card", TEXT) * LINE_HEIGHT
     after_top = top + line_h * len(before)
     height = placeholder_lines(kit, measure, width, after_top + line_h * len(after))
 
@@ -180,16 +190,14 @@ def draw_side(content: dict, kit) -> list:
              ("after", content["after"], "AFTER", kit.color("success"))]
     body_top = kit.u(PAD) * 0.8 + kit.u(48)
     tall = max(len(text_lines(kit, text, inner, size)) for _, text, _, _ in sides)
-    height = body_top + kit.u(size) * LINE_HEIGHT * max(1, tall) + kit.u(PAD) * 0.9
+    height = body_top + kit.px("card", size) * LINE_HEIGHT * max(1, tall) + kit.u(PAD) * 0.9
     pieces = []
     for i, (key, text, tag, tag_color) in enumerate(sides):
         if not text:
             continue
         tile = panel(kit, width, height)
         draw = ImageDraw.Draw(tile)
-        name = kit.shorten(content["title"], "card", 20, inner - kit.u(90)) if content["title"] else ""
-        if name:
-            kit.text(draw, pad, kit.u(PAD) * 0.8 + kit.u(18), name, "card", 20, kit.color("muted"))
+        # Half-width panels have no room for the document's name next to the BEFORE/AFTER tag at a readable size.
         draw.text((width - pad, kit.u(PAD) * 0.8 + kit.u(10)), tag, font=kit.font("card_bold", 20), fill=tag_color,
                   anchor="rm")
         lines = text_lines(kit, text, inner, size)
@@ -208,7 +216,7 @@ def draw_swipe(content: dict, kit) -> list:
     measure = ImageDraw.Draw(kit.canvas(1, 1))
     top = doc_head(kit, measure, content, width, ("BEFORE", kit.color("muted")))
     before, after = text_lines(kit, content["before"], inner), text_lines(kit, content["after"], inner)
-    line_h = kit.u(TEXT) * LINE_HEIGHT
+    line_h = kit.px("card", TEXT) * LINE_HEIGHT
     height = placeholder_lines(kit, measure, width, top + line_h * max(len(before), len(after)))
 
     def version(lines, tag, highlight):

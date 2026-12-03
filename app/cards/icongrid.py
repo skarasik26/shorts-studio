@@ -28,18 +28,30 @@ SAMPLE = {"heading": "", "items": [
 ]}
 
 
+TILE_LABEL_MAX = 14   # grid and row tiles are narrow: longer labels only suit the list
+
+
 def layout_fits(content: dict, layout: str) -> bool:
     count = len(content["items"])
+    short = all(len(item["label"]) <= TILE_LABEL_MAX for item in content["items"])
     if layout == "grid":
-        return count >= 2
+        return count >= 2 and short
     if layout == "row":
-        return count <= 4
+        return count <= 4 and short
     return True
 
 
 def elements(content: dict, layout: str) -> list[tuple[str, str]]:
     out = [("heading", f"Heading: {content['heading']}")] if content["heading"] else []
     return out + [(f"item-{i}", f"Item: {item['label'] or item['icon']}") for i, item in enumerate(content["items"])]
+
+
+def said(content: dict, layout: str) -> dict:
+    """Parts you'd say out loud, so each appears as you say it."""
+    out = {f"item-{i}": item["label"] for i, item in enumerate(content["items"]) if item["label"]}
+    if content["heading"]:
+        out["heading"] = content["heading"]
+    return out
 
 
 def icon_color(kit, i: int):
@@ -68,8 +80,12 @@ def row_tile(kit, item: dict, i: int, width: float):
     x, cy = kit.u(22), height / 2
     draw.ellipse((x, cy - d / 2, x + d, cy + d / 2), fill=kit.mixed("card_surface", "accent", 0.18))
     kit.icon(draw, x + d / 2, cy, item["icon"] or "circle", 44, icon_color(kit, i))
-    label = kit.shorten(item["label"], "title", 40, width - x - d - kit.u(50))
-    kit.text(draw, x + d + kit.u(26), cy + kit.cap_height("title", 40) / 2, label, "title", 40, kit.color("text"))
+    room = width - x - d - kit.u(50)
+    size = 40   # a long label gets a little smaller (never under the readable minimum) before it's cut short
+    while kit.length(item["label"], "title", size) > room and kit.px("title", size * 0.94) > kit.px("title", 0):
+        size *= 0.94
+    label = kit.shorten(item["label"], "title", size, room)
+    kit.text(draw, x + d + kit.u(26), cy + kit.cap_height("title", size) / 2, label, "title", size, kit.color("text"))
     return canvas
 
 
@@ -77,11 +93,12 @@ def draw(content: dict, layout: str, kit) -> list:
     items, width = content["items"], kit.width
     pieces, y = [], 0.0
     if content["heading"]:
-        heading = kit.canvas(width, kit.u(44))
+        heading = kit.canvas(width, kit.px("card_bold", 24) * 1.3)
         text = kit.shorten(content["heading"].upper(), "card_bold", 24, width)
-        kit.text(ImageDraw.Draw(heading), 0, kit.u(30), text, "card_bold", 24, kit.color("accent"))
+        kit.text(ImageDraw.Draw(heading), 0, kit.cap_height("card_bold", 24) + kit.u(4), text, "card_bold", 24,
+                 kit.color("accent"))
         pieces.append(piece("heading", heading))
-        y = kit.u(44) + kit.u(16)
+        y = heading.height + kit.u(16)
     gap = kit.u(22)
     if layout == "list":
         for i, item in enumerate(items):

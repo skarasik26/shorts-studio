@@ -32,6 +32,11 @@ def elements(content: dict, layout: str) -> list[tuple[str, str]]:
     return out
 
 
+def said(content: dict, layout: str) -> dict:
+    """Parts you'd say out loud, so each appears as you say it."""
+    return {key: content[key] for key in ("headline", "subline") if content[key]}
+
+
 def text_block(kit, text: str, kind: str, size: float, width: float, color, align: str, max_lines: int):
     """Text wrapped to the width (shrinking a little if needed) on its own tile."""
     while True:
@@ -40,12 +45,12 @@ def text_block(kit, text: str, kind: str, size: float, width: float, color, alig
             break
         size *= 0.92
     lines = [kit.shorten(l, kind, size, width) for l in lines[:max_lines]]
-    line_h = kit.u(size) * 1.2
-    tile = kit.canvas(width, line_h * len(lines) + kit.u(size) * 0.3)
+    line_h = kit.px(kind, size) * 1.2
+    tile = kit.canvas(width, line_h * len(lines) + kit.px(kind, size) * 0.3)
     draw = ImageDraw.Draw(tile)
     for row, line in enumerate(lines):
         x = (width - kit.length(line, kind, size)) / 2 if align == "center" else 0
-        kit.text(draw, x, row * line_h + kit.cap_height(kind, size) + kit.u(size) * 0.12, line, kind, size, color)
+        kit.text(draw, x, row * line_h + kit.cap_height(kind, size) + kit.px(kind, size) * 0.12, line, kind, size, color)
     return tile
 
 
@@ -91,7 +96,7 @@ def draw_banner(content: dict, kit) -> list:
         circle = kit.canvas(d, d)
         draw = ImageDraw.Draw(circle)
         draw.ellipse((0, 0, d - 1, d - 1), fill=kit.color("accent"))
-        kit.icon(draw, d / 2, d / 2, content["icon"], 76, kit.color("text"))
+        kit.icon(draw, d / 2, d / 2, content["icon"], 76, kit.on("accent"))
         pieces.append(piece("icon", circle, pad, (height - d) / 2))
     y = (height - text_h) / 2
     if headline:

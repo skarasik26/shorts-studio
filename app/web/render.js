@@ -26,6 +26,7 @@ async function showRender() {
   $("preview-sections").replaceChildren();
   $("render-missing").hidden = true;
   $("length-note").hidden = true;
+  $("beats-note").hidden = true;
   $("render-result").hidden = true;
   $("preview-slider").value = 0;
   $("render-status").textContent = "";
@@ -71,6 +72,11 @@ async function loadTimeline() {
   $("length-note").hidden = !t.length.text;
   $("length-note").textContent = t.length.text;
   $("length-note").classList.toggle("note", t.length.level === "close");
+  // The 3-second rule: something on screen should change at least every 3 s (a heads-up, never a block).
+  const beats = t.beats || [];
+  $("beats-note").hidden = !beats.length;
+  $("beats-note").textContent = beats.length
+    ? `Still stretches (aim for a change every 3 s): ${beats.join(" ")}` : "";
   if (!t.sections.length) {
     $("preview-status").textContent = "";
     showMissing("Record at least one section first.");

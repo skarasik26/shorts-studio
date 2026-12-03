@@ -77,6 +77,28 @@ def fill(t: float, start: float, length: float = FILL_LENGTH) -> float:
     return ease_out(progress(t, start, length)) if t < start + length else 1.0
 
 
+# ---------- Motion beats: a slow push-in or shift of the cards ----------
+# When no new card part comes in for a while, the cards move a little instead (a "beat"), so the
+# picture never sits still for long. Each beat eases the whole card group to the next pose in this
+# cycle: (size, pixels up). The changes are small, so the cards stay inside their space.
+
+CARD_POSES = ((1.0, 0), (1.035, 0), (1.035, 8), (1.0, 8))
+PUSH_LENGTH = 0.9       # seconds one move takes
+BEAT_EVERY = 2.6        # a beat comes in when nothing new has appeared for this long
+
+
+def card_pose(t: float, beats: list[float]) -> tuple[float, float]:
+    """The card group's (size, pixels up) at time t, given the times of the section's beats."""
+    scale, up = CARD_POSES[0]
+    for n, start in enumerate(beats):
+        if t < start:
+            break
+        target = CARD_POSES[(n + 1) % len(CARD_POSES)]
+        p = ease_in_out(progress(t, start, PUSH_LENGTH))
+        scale, up = scale + (target[0] - scale) * p, up + (target[1] - up) * p
+    return scale, up
+
+
 def ease_out_back(p: float) -> float:
     """Like ease_out, but goes slightly past 1 before settling: the "pop" feel."""
     p = clamp(p)

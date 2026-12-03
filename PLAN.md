@@ -512,6 +512,19 @@ gets a channel settings file, a checker that refuses broken or risky projects, a
   doesn't count. The M7 length test was updated (with Sean's OK) for the new under-61 s warning.
   `autoproduce preview` saves stills to `projects/<id>/previews/` plus `all.png` side by side.
 - Status: built and committed as a checkpoint (2026-12-03); Sean's hands-on "Done when" check is still pending.
+- Review fixes after the first real render (2026-12-03):
+  - **Bigger, readable cards**: cards are drawn up to 1.8x their written size, centered between header and
+    captions; card text is never under 44 px (`drawing.MIN_TEXT`). Layouts that can't fit readable text
+    (a phone-frame chat with long messages, icon tiles with long labels, side-by-side edits with long text)
+    aren't offered by Auto.
+  - **Contrast**: text on accent or success fills uses whichever of the theme's text or outline color reads
+    better (`Kit.on`), so a light accent bubble gets dark text.
+  - **The 3-second rule** (`render.beat_problems`): something besides captions changes at least every 3 s
+    (a section, header, card part, or a *motion beat*: the cards slowly push in or shift when nothing new has
+    come for ~3 s), the hook changes again within 2.5 s, and motion alone never carries more than 6 s.
+    autoproduce refuses plans that break it; the Render page shows a note. Headlines build up a few words at
+    a time, and card parts whose text is said word for word appear as it's said. Aim: ~15-20 card parts per
+    video, 2 stacked cards in long sections.
 
 **M9 (after v1): Images and screen clips**
 - Build: attach an image or a short screen-recording clip to any section, shown in the card area

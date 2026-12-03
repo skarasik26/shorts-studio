@@ -73,19 +73,50 @@ the scratchpad folder, not the repo. Keys:
 - **Length**: the estimate must land in the channel's `target_seconds` (68-78 s). It is
   words × 60 / wpm + 0.6 s per section, with Sean's measured wpm from the context. Roughly 165-200
   words. The rendered video must be over 61 s, so aim for the middle, not the bottom.
-- **One line per card part**: each card part appears as a new script line starts, so a section needs
-  at least as many lines as its cards have parts. In a `#N` section, the line where Sean says the title
-  ("Number two: flashcards.") doesn't count: parts start on the lines after it. Never set cues.
-- Naming and reviewing tools in the script is fine; copying their branding isn't.
+- **Naming and reviewing tools** in the script is fine; copying their branding isn't.
+
+### Keep it moving (the 3-second rule; the build refuses plans that break it)
+Viewers scroll away from a still picture. Captions don't count: something else on screen must change
+**at least every 3 s**, and the hook must change again **within 2.5 s**. What counts as a change:
+a new section, its header popping in, a card part coming in, and a **motion beat** (the app pushes the
+cards in or shifts them slowly whenever nothing new has come for ~3 s). Motion beats fill the small
+gaps for you, but **a new card part must still come at least every 6 s** (or a new section/header).
+Aim for **~15-20 card parts per video** plus motion: not one per line, not one per section.
+
+How a card part gets its moment:
+- **Said out loud**: a headline phrase, a chip, a bullet, a chat message, an icon label, a quiz question
+  or answer, or a CTA line whose text Sean **says word for word** (at least its first 3 words, in a row)
+  appears the moment he says it. Use this: write card text that the script actually says.
+- **Otherwise, by line**: a part whose text isn't said appears as the next script line starts. A
+  section needs at least as many lines as it has parts that aren't said. In a `#N` section, the line
+  where Sean says the title ("Number two: flashcards.") doesn't count: parts start on the lines after it.
+- Never set cues.
+
+Writing for it:
+- **Hook**: a headline whose words are the first line, said word for word. The app builds it up a few
+  words at a time as Sean says them ("Stop typing:" / "my code" / "doesn't work"). Add 1-2 chips
+  (`marks_style: "chips"`) that later hook lines say ("A faster way"), so the hook keeps changing.
+- **Lines**: one idea each, about 6-12 words (2.5-5 s). A line over ~12 words needs a part said inside it.
+- **Long sections** (over ~12 s, or 4+ lines): give them **2 stacked cards** (e.g. bullets + an icon row,
+  a quiz + a chat reply) or a card with more parts. Two stacked cards each take turns as their text is said.
+- When `build` reports "Nothing new appears for X s" or "No new card part for X s", add a part that is
+  said in that stretch, or split the line; don't just add filler lines.
+
+### Readable on a phone
+- Cards are drawn big (card text is never under 44 px on the 1080-wide video). So card text must be
+  short: bullets and chips ~2-5 words, chat messages under ~60 characters, headlines under ~6 words.
+- **Code lines: at most ~26 characters** each (longer ones get cut off with "…"), 4-5 lines per window.
+- A phone-frame chat only gets picked for up to 3 short messages; longer chats show as bubbles.
 
 ### Card rules
-- Every section gets 1 card (2 stacked only when both are small). Use the field names from the context.
+- Every section gets 1 card; long sections get 2 stacked (see "Keep it moving"). The build checks that
+  both fit. Use the field names from the context.
 - Leave `layout` and `entrance` out ("Auto" spreads them over renders). Set a layout only when the
   content needs it.
 - Chat cards: `name` is `"AI"` (or empty); never ChatGPT, Claude or another product.
   They must not pass for a real screenshot.
 - Icons are Lucide names; no brand icons (`blocked_icons` in the context), no company logos.
-- Keep card text short: cards must fit on a phone screen.
+- Keep card text short: cards must fit on a phone screen (see "Readable on a phone").
 
 ### Batch variety
 - At least **3 formats** and at least **6 card types** across the batch.
@@ -105,7 +136,7 @@ Each project is added to the topic history (`projects/_topics.json`).
 .venv/bin/python -m app.autoproduce preview <project-id>
 ```
 It saves one still per section (estimated timing, every card part in) and `all.png` side by side.
-Open `all.png` and look: fix anything cramped, cut off or hard to read (edit the plan, delete that
+Open `all.png` and look: fix anything cramped, cut off (a "…" in a card) or hard to read (edit the plan, delete that
 project's folder in `projects/`, and build it again).
 
 ## 7. Report

@@ -67,22 +67,29 @@ def elements(content: dict, layout: str) -> list[tuple[str, str]]:
     return out
 
 
+def said(content: dict, layout: str) -> dict:
+    """Parts you'd say out loud, so each appears as you say it."""
+    out = {"question": content["question"]} if content["question"] else {}
+    out.update({f"option-{i}": o for i, o in enumerate(shown_options(content, layout))})
+    return out
+
+
 def question_block(kit, content: dict, width: float, size: float, kind: str, align: str = "left"):
     """The small label and the question, on one tile (None if both are empty)."""
     label = content["label"].upper()
     lines = kit.wrap(content["question"], kind, size, width)[:3] if content["question"] else []
-    line_h = kit.u(size) * 1.25
-    label_h = kit.u(40) if label else 0
+    line_h = kit.px(kind, size) * 1.25
+    label_h = kit.px("card_bold", 22) * 1.3 if label else 0
     tile = kit.canvas(width, label_h + line_h * len(lines) + kit.u(6))
     draw = ImageDraw.Draw(tile)
     if label:
         label = kit.shorten(label, "card_bold", 22, width)
         x = 0 if align == "left" else (width - kit.length(label, "card_bold", 22)) / 2
-        kit.text(draw, x, kit.u(24), label, "card_bold", 22, kit.color("accent"))
+        kit.text(draw, x, kit.cap_height("card_bold", 22) + kit.u(2), label, "card_bold", 22, kit.color("accent"))
     for row, line in enumerate(lines):
         line = kit.shorten(line, kind, size, width)
         x = 0 if align == "left" else (width - kit.length(line, kind, size)) / 2
-        kit.text(draw, x, label_h + row * line_h + kit.cap_height(kind, size) + kit.u(size) * 0.1, line, kind, size,
+        kit.text(draw, x, label_h + row * line_h + kit.cap_height(kind, size) + kit.px(kind, size) * 0.1, line, kind, size,
                  kit.color("text"))
     return tile if (label or lines) else None
 
@@ -113,7 +120,7 @@ def option_box(kit, text: str, letter: str, width: float, height: float, right: 
         kind, size = ("title", 54) if big else ("card_bold", 32)
         lines = kit.wrap(text, kind, size, width - kit.u(40))[:2] if not big else [text]
         lines = [kit.shorten(l, kind, size, width - kit.u(40)) for l in lines]
-        line_h = kit.u(size) * 1.25
+        line_h = kit.px(kind, size) * 1.25
         top = height / 2 - line_h * len(lines) / 2 + (kit.u(26) if big and right else 0)
         for row, line in enumerate(lines):
             x = (width - kit.length(line, kind, size)) / 2

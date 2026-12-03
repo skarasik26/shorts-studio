@@ -59,7 +59,7 @@ def test_the_example_plan_builds_a_ready_to_record_project():
     project = projects.load_project(made[0]["id"])
     assert [s["name"] for s in project["sections"]] == ["Hook", "Problem", "How it works", "Example", "Outro"]
     found = [c for s in project["sections"] for c in s["visual"]["cards"]]
-    assert [c["type"] for c in found] == ["headline", "bullets", "chat", "quiz", "cta"]
+    assert [c["type"] for c in found] == ["headline", "bullets", "icongrid", "chat", "quiz", "cta"]
     assert all(c["cues"] == {} and c["layout"] == "auto" and c["entrance"] == "auto" for c in found)
 
     video = render.get_video_settings(project["id"])
@@ -77,7 +77,7 @@ def test_the_example_plan_builds_a_ready_to_record_project():
     assert len(stills) == 6 and all(p.exists() for p in stills) and stills[-1].name == "all.png"
 
     entry = autoproduce.read_topics()[-1]
-    assert entry["project"] == project["id"] and entry["cards"] == ["headline", "bullets", "chat", "quiz", "cta"]
+    assert entry["project"] == project["id"] and entry["cards"] == ["headline", "bullets", "icongrid", "chat", "quiz", "cta"]
     assert entry["format"] == "explainer" and entry["theme"] == "ocean" and entry["outro_style"] == "question"
 
 
@@ -189,7 +189,7 @@ def test_two_videos_in_one_batch_with_the_same_format_and_cards_are_refused():
 def test_a_video_matching_a_recent_render_is_refused():
     look = variety.look_of([{"id": f"s-{t}", "name": t, "lines": [], "visual": {"cards": [
         {"type": t, "layout": "auto", "entrance": "auto", "content": cards.card_types()[t].SAMPLE, "cues": {}}]}}
-        for t in ["headline", "bullets", "chat", "quiz", "cta"]], "explainer", "ocean")
+        for t in ["headline", "bullets", "icongrid", "chat", "quiz", "cta"]], "explainer", "ocean")
     variety.add_entry({"kind": "render", "project": "older", "name": "Older video", "time": "2026-12-01", **look})
     assert "the recent render 'Older video'" in refusals(plan())
 

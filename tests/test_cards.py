@@ -392,7 +392,10 @@ def test_a_number_counts_up_and_a_bar_fills_while_appearing():
         t0 = sec["cards"][0]["times"]["number"]
         shot = lambda t: np.asarray(s.frame(t, skip=("background", "top_bar", "header", "captions")).crop(box))
         assert not np.array_equal(shot(t0 + 0.4), shot(t0 + motion.FILL_LENGTH + 0.05)), layout
-        assert np.array_equal(shot(t0 + motion.FILL_LENGTH + 0.05), shot(8.5)), layout
+        # Settled: nothing changes afterwards (compared before the section's first motion beat moves the card).
+        settled_at = min(sec["beats"] + [8.5]) - 0.05
+        assert settled_at > t0 + motion.FILL_LENGTH + 0.05
+        assert np.array_equal(shot(t0 + motion.FILL_LENGTH + 0.05), shot(settled_at)), layout
 
 
 def test_count_up_keeps_the_way_the_number_is_written():
