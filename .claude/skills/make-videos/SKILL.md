@@ -65,6 +65,11 @@ the scratchpad folder, not the repo. Keys:
 ### Script rules
 - Spoken and natural, plain words, one idea per line. Hook in the first 2 seconds. A concrete example
   the viewer can try today in every video. No hype words, no filler to reach the length.
+- **No made-up first-person stories**: never write an experience as if it happened to Sean
+  ("I called my function...", "I asked it...", "from my notes"). Use hypotheticals ("Say you...",
+  "Here's an example") instead. Sean can swap in a real one himself via the `tip`.
+- **Title phrase in the first line**: if the title has a strong phrase ("Stop typing 'my code doesn't
+  work'", "bad prompt", "AI myths"), the Hook's first line says it.
 - **Length**: the estimate must land in the channel's `target_seconds` (68-78 s). It is
   words × 60 / wpm + 0.6 s per section, with Sean's measured wpm from the context. Roughly 165-200
   words. The rendered video must be over 61 s, so aim for the middle, not the bottom.
