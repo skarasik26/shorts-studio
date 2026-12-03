@@ -105,6 +105,7 @@ function showEditor(p) {
   showView("editor");
   $("project-name").value = project.name;
   setStatus("Saved ✓");
+  renderAutoPanel();
   renderSections();
   loadTakes().then(renderSections);
   loadCardTypes().then(() => { renderSections(); refreshCardReport(); });  // cards.js
@@ -186,7 +187,10 @@ function sectionCard(section, index) {
       onclick: () => deleteSection(index) }),
   ]);
 
-  const card = el("li", { className: "section-card" }, [head, linesBox, lineCount, cardsPanel(section)]);
+  const tip = projectTip();
+  const tipNote = tip && tip.section === section.id
+    ? el("p", { className: "tip-note", textContent: `✎ Make it yours (line ${tip.line + 1}): ${tip.text}` }) : "";
+  const card = el("li", { className: "section-card" }, [head, linesBox, lineCount, tipNote, cardsPanel(section)]);
   card.dataset.index = index;
   enableDragging(card, head.querySelector(".drag-handle"));
   return card;
@@ -252,6 +256,50 @@ function enableDragging(card, handle) {
     if (dragFrom < to) to -= 1;  // removing the dragged card first shifts the later ones up
     moveSection(dragFrom, to);
   });
+}
+
+// ---------- Auto-made projects (M10): topic, "make it yours" tip, sources ----------
+
+const STALE_DAYS = 30;  // sources checked longer ago than this get a note: prices and features change
+
+// The project's "make it yours" tip, {section, line, text, hidden}, or null if it has none.
+function projectTip() {
+  const tip = project && project.auto && project.auto.tip;
+  return tip && tip.text ? tip : null;
+}
+
+function renderAutoPanel() {
+  const auto = project.auto;
+  const panel = $("auto-panel");
+  panel.hidden = !auto;
+  if (!auto) return;
+  const parts = [el("h2", { textContent: "Made by Claude" }),
+    el("p", {}, [el("strong", { textContent: "Topic: " }), auto.topic || ""])];
+  const tip = projectTip();
+  if (tip) {
+    const section = project.sections.find((s) => s.id === tip.section);
+    parts.push(el("p", {}, [el("strong", { textContent: "✎ Make it yours: " }), tip.text,
+      el("span", { className: "muted", textContent: section ? ` (${section.name}, line ${tip.line + 1})` : "" })]));
+  }
+  const facts = auto.facts || [];
+  parts.push(el("p", {}, [el("strong", { textContent: "Sources" }),
+    el("span", { className: "muted", textContent: facts.length ? " for every claim about a tool" : ": none (no tool claims)" })]));
+  const today = new Date();
+  let stale = false;
+  const items = facts.map((fact) => el("li", {}, [fact.claim, el("ul", {}, (fact.sources || []).map((source) => {
+    const days = Math.floor((today - new Date(source.checked + "T00:00:00")) / 86400000);
+    stale = stale || days > STALE_DAYS;
+    return el("li", {}, [
+      el("a", { href: source.url, target: "_blank", rel: "noreferrer", textContent: source.title || source.url }),
+      el("span", { className: days > STALE_DAYS ? "stale" : "muted", textContent: ` · checked ${source.checked}` }),
+    ]);
+  }))]));
+  if (items.length) parts.push(el("ul", {}, items));
+  if (stale) {
+    parts.push(el("p", { className: "stale",
+      textContent: `⚠ Some sources were checked over ${STALE_DAYS} days ago. Prices and features change: check them again before you post.` }));
+  }
+  panel.replaceChildren(...parts);
 }
 
 // ---------- Saving ----------

@@ -1,0 +1,41 @@
+{
+  "channel_name": "",
+  "niche": "Using AI well: practical tips, tutorials and best uses for AI tools like Claude and ChatGPT (prompting, studying, coding, writing, everyday tasks), plus new tools worth knowing.",
+  "audience": "Students and beginners who want real results, not hype.",
+  "series_labels": ["AI TIPS", "USE AI WELL", "AI HOW-TO", "AI MYTHS", "AI TOOLS"],
+  "tone_rules": [
+    "Plain words a beginner understands. Explain any technical term in a few words.",
+    "Every video has at least one concrete example the viewer can try today.",
+    "Spoken and natural: short sentences, one idea per line.",
+    "No hype words (\"insane\", \"game-changer\", \"mind-blowing\") and no clickbait promises.",
+    "Hook in the first 2 seconds. No filler to reach the length."
+  ],
+  "banned_phrases": [
+    "official",
+    "officially",
+    "partnered with",
+    "in partnership with",
+    "sponsored by",
+    "endorsed by",
+    "approved by",
+    "by Anthropic",
+    "by OpenAI",
+    "by Google",
+    "from Anthropic",
+    "from OpenAI",
+    "from the makers of",
+    "guaranteed"
+  ],
+  "product_names": [
+    "ChatGPT", "GPT", "OpenAI", "Claude", "Anthropic", "Gemini", "Bard", "Google", "Copilot",
+    "Microsoft", "Perplexity", "Grok", "xAI", "Meta", "Llama", "Mistral", "DeepSeek", "Midjourney",
+    "Notion", "Canva", "Grammarly", "Apple", "Siri", "Alexa", "Amazon", "Cursor", "Replit", "Github"
+  ],
+  "target_seconds": [68, 78],
+  "min_render_seconds": 61,
+  "outro_styles": [
+    {"id": "question", "weight": 0.5, "example": "Which of these are you trying first? Tell me in the comments."},
+    {"id": "follow", "weight": 0.25, "example": "Follow for more ways to use AI well."},
+    {"id": "save", "weight": 0.25, "example": "Save this so you have it later."}
+  ]
+}

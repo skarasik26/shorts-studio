@@ -45,6 +45,8 @@
       <p class="muted hint">Each row is one line of your script. The teleprompter shows one line at a time
         and highlights the words at your chosen speed. Drag ⠿ to reorder sections.
         Open 🃏 Cards on a section to add an illustration card.</p>
+      <!-- Auto-made projects (M10): the topic, the "make it yours" tip, and the sources behind every claim -->
+      <div id="auto-panel" class="auto-panel" hidden></div>
       <ol id="section-list" class="section-list"></ol>
       <button id="add-section-btn" class="add-section">+ Add section</button>
     </div>
@@ -77,6 +79,11 @@
       <main class="rec-main">
         <p id="mic-warning" class="warning" hidden></p>
         <h2 id="rec-section-title" class="rec-section-title"></h2>
+        <!-- An auto-made project's "make it yours" tip (M10): never read aloud, never in the captions -->
+        <div id="tip-box" class="tip-box" hidden>
+          <span id="tip-text"></span>
+          <button id="tip-close-btn" class="ghost tip-close" title="Hide this tip for this project">×</button>
+        </div>
         <div id="prompter" class="prompter"></div>
         <div id="countdown" class="countdown" hidden></div>
         <div id="pace-badge" class="pace-badge" hidden></div>

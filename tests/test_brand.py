@@ -250,7 +250,8 @@ def test_captions_stay_inside_the_safe_zone_at_any_brand_setting(size, position)
 # ---------- Length warning ----------
 
 def test_the_length_check_warns_past_three_minutes():
-    assert render.length_check(59)["level"] == "ok" and render.length_check(59)["text"] == ""
+    assert render.length_check(90)["level"] == "ok" and render.length_check(90)["text"] == ""
+    assert render.length_check(59)["level"] == "short"  # M10: under 61 s won't qualify for Creator Rewards
     assert render.length_check(170)["level"] == "close" and "2:50" in render.length_check(170)["text"]
     assert render.length_check(180)["level"] == "close"
     over = render.length_check(181.5)

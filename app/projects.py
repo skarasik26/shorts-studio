@@ -257,3 +257,20 @@ def update_project_settings(project_id: str, **changes) -> dict:
     project["settings"] = {**get_project_settings(project_id), **changes}
     write_json(project_folder(project_id) / "project.json", project)
     return project["settings"]
+
+
+# ---------- Auto-made projects (M10) ----------
+# A project made by app/autoproduce.py has an "auto" block: its topic, the facts with their sources,
+# the outro style, and a "make it yours" tip {"section": id, "line": n, "text": "..."} that the
+# teleprompter shows above that line. save_project keeps the block, because it only changes the
+# name and sections.
+
+def set_tip_hidden(project_id: str, hidden: bool) -> dict:
+    """Hide (or show again) the project's "make it yours" tip. Returns the tip."""
+    project = load_project(project_id)
+    tip = (project.get("auto") or {}).get("tip")
+    if not isinstance(tip, dict):
+        raise ProjectError("This project has no tip.")
+    tip["hidden"] = bool(hidden)
+    write_json(project_folder(project_id) / "project.json", project)
+    return tip

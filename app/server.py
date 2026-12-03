@@ -103,6 +103,19 @@ def save_project(project_id: str, body: ProjectEdit):
         raise user_error(err)
 
 
+class TipEdit(BaseModel):
+    hidden: bool
+
+
+@app.put("/api/projects/{project_id}/tip")
+def hide_tip(project_id: str, body: TipEdit):
+    """The "×" on the teleprompter's "make it yours" tip (M10) hides it for this project."""
+    try:
+        return projects.set_tip_hidden(project_id, body.hidden)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
 @app.put("/api/last-opened")
 def set_last_opened(body: LastOpened):
     projects.set_last_opened(body.project_id)

@@ -39,7 +39,7 @@ import numpy as np
 import soundfile
 from PIL import Image, ImageChops, ImageDraw
 
-from app import brand, cards, cleanup, motion, music, projects, timing, variety
+from app import brand, cards, channel, cleanup, motion, music, projects, timing, variety
 from app.drawing import FONT_FILES, FONTS_DIR, faded, fit_text, font, mix, rgba, text_tile, wrap  # noqa: F401 (used by tests too)
 from app.cleanup import find_ffmpeg
 
@@ -421,7 +421,10 @@ def timed_cards(section: dict) -> list[dict]:
         base = section["start"] + motion.BEAT
     else:
         base = section["title_at"] + cards.FALLBACK_DELAY
-    times = cards.element_times(found, section["words"], section.get("lines", []), base, section["end"])
+    # Without a spoken "#N" title, your first line starts right as the section does, a moment before a
+    # card may appear: it still counts as that card's first line (M10).
+    times = cards.element_times(found, section["words"], section.get("lines", []), base, section["end"],
+                                early_lines_at_base=section["header"]["kind"] != "numbered")
     return [{"card": card, "style": cards.used_entrance(card), "times": when, "index": card["index"]}
             for card, when in zip(found, times)]
 
@@ -549,8 +552,13 @@ CLOSE_TO_LIMIT = 165.0
 
 
 def length_check(duration: float) -> dict:
-    """{"level": "ok" | "close" | "too_long", "text": what the Render page says (empty when ok)}."""
+    """{"level": "ok" | "short" | "close" | "too_long", "text": what the Render page says (empty when ok)}.
+    "short" (M10): under the channel's min_render_seconds (61 s in channel.json), because TikTok
+    Creator Rewards only pays for videos over 1 minute. Like the others, it never blocks a render."""
     shown = f"{int(duration // 60)}:{int(duration % 60):02d}"
+    if duration < channel.min_render_seconds():
+        return {"level": "short", "text": f"⚠ This video is {shown} long. Under 1:00, so it won't qualify "
+                "for Creator Rewards: add a line or two."}
     if duration > MAX_SHORT_LENGTH:
         return {"level": "too_long", "text": f"⚠ This video is {shown} long. YouTube Shorts and TikTok "
                 "short videos need to be 3:00 or less: trim the script or drop a section."}
@@ -816,23 +824,32 @@ class Scene:
         self._fitted = {}
         self._placed = {}
 
+    def card_rooms(self, section: dict):
+        """How much room each of the section's cards gets: (area, width, room, [(timed card, pieces,
+        height, the most height it was allowed)]), where `room` is the area's usable height. Two cards that
+        don't both fit at full size share the room in proportion to their full heights.
+        app/autoproduce.py checks that cards fit with this too."""
+        area = card_area(self, section)
+        width = area[2] - area[0] - 2 * CARD_MARGIN
+        room = area[3] - area[1] - 2 * CARD_MARGIN
+        drawn = [(timed, *cards.prepare(timed["card"], width, room, self.colors), room) for timed in section["cards"]]
+        drawn = [item for item in drawn if item[1]]
+        gaps = CARD_STACK_GAP * max(0, len(drawn) - 1)
+        total = sum(height for _, _, height, _ in drawn)
+        if len(drawn) > 1 and total + gaps > room:
+            shares = [int((room - gaps) * height / total) for _, _, height, _ in drawn]
+            drawn = [(timed, *cards.prepare(timed["card"], width, share, self.colors), share)
+                     for (timed, _, _, _), share in zip(drawn, shares)]
+        return area, width, room, drawn
+
     def placed_cards(self, section: dict):
         """The section's cards drawn and stacked in its card area, worked out once per section:
         (area, [(timed card, pieces, top inside the area), ...]).
         Two cards that don't both fit at full size share the room in proportion to their full heights."""
         if section["id"] not in self._placed:
-            area = card_area(self, section)
-            width = area[2] - area[0] - 2 * CARD_MARGIN
-            room = area[3] - area[1] - 2 * CARD_MARGIN
-            drawn = [(timed, *cards.prepare(timed["card"], width, room, self.colors)) for timed in section["cards"]]
-            drawn = [item for item in drawn if item[1]]
-            gaps = CARD_STACK_GAP * max(0, len(drawn) - 1)
-            total = sum(height for _, _, height in drawn)
-            if len(drawn) > 1 and total + gaps > room:
-                drawn = [(timed, *cards.prepare(timed["card"], width, int((room - gaps) * height / total), self.colors))
-                         for timed, _, height in drawn]
+            area, width, room, drawn = self.card_rooms(section)
             stacked, y = [], CARD_MARGIN
-            for timed, pieces, height in drawn:
+            for timed, pieces, height, _ in drawn:
                 if pieces:
                     stacked.append([timed, pieces, y])
                     y += height + CARD_STACK_GAP

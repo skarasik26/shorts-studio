@@ -400,7 +400,8 @@ def cue_report(section: dict) -> list[dict]:
 
 # ---------- Timing: when each element appears ----------
 
-def element_times(cards: list[dict], words: list[dict], lines: list[str], base: float, end: float) -> list[dict]:
+def element_times(cards: list[dict], words: list[dict], lines: list[str], base: float, end: float,
+                  early_lines_at_base: bool = False) -> list[dict]:
     """When each element of the section's cards starts its entrance: [{element key: seconds}, one per card].
 
     `words` are the section's timed words (from your voice, M4), in script order, with times in the
@@ -410,6 +411,9 @@ def element_times(cards: list[dict], words: list[dict], lines: list[str], base: 
     - The others follow the script's lines in order (each starts as a new line begins), or, if there
       aren't enough lines, are spread evenly between their neighbors.
     - Finally, no two elements start closer than 0.25 s apart.
+    `early_lines_at_base`: a line that starts before `base` counts as starting at `base`. Used where
+    nothing is said before the cards may appear (no header, or a section name): in a real take your
+    first word comes ~0.15 s in, just before `base`, and that line should still bring the first element.
     """
     order = [(i, key) for i, card in enumerate(cards) for key, _ in card_elements(card)]
     script = script_words(lines)
@@ -422,6 +426,8 @@ def element_times(cards: list[dict], words: list[dict], lines: list[str], base: 
                     anchors[i, key] = words[index]["start"] - CUE_LEAD
     line_starts = sorted({w["start"] - CUE_LEAD for w, prev in zip(words, [None] + words)
                           if prev is None or prev["line"] != w["line"]})
+    if early_lines_at_base:
+        line_starts = sorted({max(base, s) for s in line_starts})
     speech_end = words[-1]["start"] if words else end - 1.0
 
     times, n, i = {}, len(order), 0
@@ -467,19 +473,35 @@ def pieces_box(pieces: list[Piece]) -> tuple[float, float, float, float]:
             max(p.x + p.image.width for p in pieces), max(p.y + p.image.height for p in pieces))
 
 
-def prepare(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], int]:
-    """Draw a card's parts so that together they fit in width × max_height. Returns (pieces, height).
-    Tries the normal size first, then smaller sizes; as a last resort shrinks the finished pieces."""
+def draw_scaled(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], bool]:
+    """Draw a card at the biggest of SCALES that fits width × max_height. Returns (pieces, fitted):
+    `fitted` is False if even the smallest size was too big (the pieces are then at the smallest size)."""
     module = card_types()[card["type"]]
     layout = used_layout(card)
     keys = {key for key, _ in card_elements(card)}
     for scale in SCALES:
         pieces = [p for p in module.draw(card["content"], layout, Kit(width, scale, colors)) if p and p.key in keys]
         if not pieces:
-            return [], 0
+            return [], True
         left, top, right, bottom = pieces_box(pieces)
         if bottom - top <= max_height and left >= 0 and right <= width:
-            break
+            return pieces, True
+    return pieces, False
+
+
+def fits(card: dict, width: int, max_height: int, colors: dict) -> bool:
+    """Whether the card fits width × max_height at one of its drawn sizes, without being shrunk as a
+    last resort (which can make its text too small to read on a phone). Used by app/autoproduce.py."""
+    return draw_scaled(card, width, max_height, colors)[1]
+
+
+def prepare(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], int]:
+    """Draw a card's parts so that together they fit in width × max_height. Returns (pieces, height).
+    Tries the normal size first, then smaller sizes; as a last resort shrinks the finished pieces."""
+    pieces, _ = draw_scaled(card, width, max_height, colors)
+    if not pieces:
+        return [], 0
+    left, top, right, bottom = pieces_box(pieces)
     for p in pieces:
         p.y -= top
     left, top, right, bottom = pieces_box(pieces)

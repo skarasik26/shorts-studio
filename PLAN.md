@@ -493,6 +493,25 @@ gets a channel settings file, a checker that refuses broken or risky projects, a
   - `channel.json` loads, and a missing or broken file falls back to defaults.
   - The length warning fires for a 60.5 s render and not for a 61.5 s one.
 - No new dependencies.
+- How it turned out: `app/autoproduce.py` (`context`, `build`, `preview`) and `app/channel.py`; the skill
+  is `.claude/skills/make-videos/SKILL.md` with `example-plan.json` beside it (the tests build that
+  example, so the file Claude copies from always passes). `build` takes several plans at once, checks
+  them against each other too, and lists every problem of every plan before creating anything.
+  Length estimate: words × 60 / Sean's wpm + 0.6 s per section (cleaned takes run 0.4-0.95 s past their
+  words). Sean's wpm is measured from all `words/*.json` (first word to last, ~163 wpm so far); under 30
+  recorded words it uses the teleprompter speed. "Doesn't fit" means a card needs the last-resort shrink
+  (`cards.fits`), checked for every layout Auto might pick and with the same stacking as the render
+  (`Scene.card_rooms`). A price or year must appear, written the same way, in a fact's claim, and that
+  fact needs two sources. Series labels may not contain a product name at all (stricter than "not just a
+  company name"). Topics are "too close" at ≥50% shared words (rough stemming, common words like "AI" and
+  "tips" ignored). Same format + card order is compared with the batch and the last 10 auto-made videos.
+  Card timing fix: in a real cleaned take the first word comes ~0.15 s in, just before a Hook card may
+  appear, so the first line was skipped and parts landed one line late. Now, in sections without a "#N"
+  title, a line that starts just before the card may appear counts as starting when it may
+  (`early_lines_at_base` in `cards.element_times`). In "#N" sections the line where the title is said still
+  doesn't count. The M7 length test was updated (with Sean's OK) for the new under-61 s warning.
+  `autoproduce preview` saves stills to `projects/<id>/previews/` plus `all.png` side by side.
+- Status: built and committed as a checkpoint (2026-12-03); Sean's hands-on "Done when" check is still pending.
 
 **M9 (after v1): Images and screen clips**
 - Build: attach an image or a short screen-recording clip to any section, shown in the card area

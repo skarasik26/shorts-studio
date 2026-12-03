@@ -14,3 +14,5 @@ models/
 # Your own music: keep the folder and its README in the repo, never the audio files
 music/*
 !music/README.md
+# Claude Code: your local settings stay on this Mac (the make-videos skill in .claude/skills/ is shared)
+.claude/settings.local.json

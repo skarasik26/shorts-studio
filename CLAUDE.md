@@ -20,6 +20,9 @@ Local Mac app for vertical short videos in Sean's own voice. See [PLAN.md](PLAN.
 2. Sean checks the milestone's "Done when" in the app.
 3. Commit with a clear message (e.g. "M3: audio cleanup with before/after toggle") and push to origin.
 
+## Making videos
+- When Sean asks to "make videos" (e.g. "make 5 videos"), follow `.claude/skills/make-videos/SKILL.md`.
+
 ## Basics
 - Python 3.12 in `.venv`; start the app with `./start.command`.
 - ffmpeg here has no libass/drawtext: draw text with Pillow, use ffmpeg only for audio filters and encoding.

@@ -49,6 +49,19 @@ function scriptLines(section) {
 
 // ---------- Opening and leaving the screen ----------
 
+async function hideTip() {
+  const tip = projectTip();
+  if (!tip) return;
+  try {
+    Object.assign(tip, await api("PUT", `/api/projects/${encodeURIComponent(project.id)}/tip`, { hidden: true }));
+  } catch (err) {
+    showError("Couldn't hide the tip: " + err.message);
+    return;
+  }
+  $("tip-box").hidden = true;
+  document.querySelectorAll(".prompter-line.tip-line").forEach((row) => row.classList.remove("tip-line"));
+}
+
 async function showRecorder() {
   showView("record");
   $("rec-project-name").textContent = project.name;
@@ -202,6 +215,14 @@ function renderRecorder() {
     });
     return row;
   });
+  // An auto-made project's "make it yours" tip (M10): a box above the script and an outline on its line.
+  const tip = projectTip();
+  const showTip = Boolean(section && tip && !tip.hidden && tip.section === section.id && rows[tip.line]);
+  $("tip-box").hidden = !showTip;
+  if (showTip) {
+    $("tip-text").textContent = `✎ Make it yours: ${tip.text}`;
+    rows[tip.line].classList.add("tip-line");
+  }
   $("prompter").replaceChildren(...rows);
   if (section && !lines.length) {
     $("prompter").replaceChildren(el("p", { className: "muted",
@@ -698,6 +719,7 @@ onClick("stop-rec-btn", stopTake);
 onClick("cancel-rec-btn", cancelTake);
 onClick("before-btn", () => chooseVersion("before"));
 onClick("after-btn", () => chooseVersion("after"));
+onClick("tip-close-btn", hideTip);
 $("shorten-pauses").onchange = (e) => { e.target.blur(); saveShortenPauses(e.target.checked); };
 $("mic-select").onchange = (e) => openMic(e.target.value);
 $("wpm-slider").oninput = (e) => setSpeed(e.target.value);       // changes the pace at once, even mid-take
