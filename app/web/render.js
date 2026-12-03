@@ -1,6 +1,8 @@
-// Shorts Studio: the Render screen (M6).
+// Shorts Studio: the Render screen (M6, M8b).
 // Set the video's look (series label, header style, progress bar), look at any moment as a still
 // ("Preview frame"), and render the finished MP4 with a progress bar.
+// Variety (M8b): warns when this video looks like a recent render of another project, and
+// "Mix it up" re-picks the layouts and animation of cards left on Auto.
 
 let videoSettings = null;   // {series_label, header_style, progress_style}
 let renderTimeline = null;  // {duration, sections: [{id, name, start, end, header}], missing}
@@ -8,6 +10,7 @@ let previewTimer = null;
 let labelTimer = null;
 let renderPoll = null;
 let previewCount = 0;       // makes each preview address unique, so the picture is never a remembered old one
+let renderWasRunning = false;
 
 function formatMoment(seconds) {
   const tenths = Math.round(seconds * 10);
@@ -32,6 +35,7 @@ async function showRender() {
   renderVideoSettings();
   checkRender();
   await loadTimeline();
+  loadVariety();
 }
 
 function leaveRender() {
@@ -143,6 +147,7 @@ async function checkRender() {
   }
   if ($("render-view").hidden) return;
   const working = status.state === "working";
+  if (working) renderWasRunning = true;
   $("render-video-btn").disabled = working;
   $("render-progress").hidden = !working;
   if (working) {
@@ -160,6 +165,12 @@ async function checkRender() {
     $("render-status").textContent = "";
     showError("The render didn't finish: " + status.message);
   }
+  if (status.state === "done" && renderWasRunning) {
+    // The render was added to the history, so cards on Auto now pick other layouts for next time.
+    loadVariety();
+    showPreview(0);
+  }
+  renderWasRunning = false;
   showLastRender(status.last, status.state === "done");
 }
 
@@ -177,6 +188,63 @@ function showLastRender(last, justFinished) {
   if (!$("render-player").src.endsWith(src)) $("render-player").src = src;
 }
 
+// ---------- Variety: repeat warning and "Mix it up" ----------
+
+function shortDate(iso) {
+  return iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "recently";
+}
+
+async function loadVariety() {
+  let v;
+  try {
+    v = await api("GET", projectApi("/variety"));
+  } catch (err) {
+    $("variety-status").textContent = "Couldn't compare with recent renders: " + err.message;
+    return;
+  }
+  const status = $("variety-status");
+  status.className = "variety-status";
+  if (v.match) {
+    status.classList.add("warning");
+    status.textContent = `⚠ This looks like “${v.match.name}” (rendered ${shortDate(v.match.time)}): ` +
+      "same format, theme, and cards in the same order. " + (v.match.same_layouts
+        ? "Even the layouts and animation are the same. Try “Mix it up”."
+        : "The layouts or animation differ, but the overall look is close. “Mix it up” can change more.");
+  } else if (v.similar) {
+    status.classList.add("note");
+    status.textContent = `Very similar to “${v.similar.name}” (rendered ${shortDate(v.similar.time)}): ` +
+      "most of the cards come in the same order.";
+  } else if (v.compared) {
+    status.textContent = `✓ Looks different from your last ${v.compared} render${v.compared === 1 ? "" : "s"} of other projects.`;
+  } else {
+    status.textContent = "No renders of other projects to compare with yet.";
+  }
+  $("mix-btn").classList.toggle("primary", Boolean(v.match || v.similar));
+  $("mix-btn").disabled = v.auto_cards === 0;
+  $("mix-btn").title = v.auto_cards === 0
+    ? "All cards have a layout and entrance picked by you. Set some to Auto to let Mix it up change them."
+    : "Pick other layouts and animation for every card left on Auto";
+}
+
+async function mixItUp() {
+  let result;
+  try {
+    result = await api("POST", projectApi("/variety/mix"));
+  } catch (err) {
+    showError("Couldn't mix it up: " + err.message);
+    return;
+  }
+  const note = $("mix-result");
+  note.hidden = false;
+  note.textContent = (result.changed
+    ? `Re-picked the layouts and animation of ${result.auto_cards} card${result.auto_cards === 1 ? "" : "s"} on Auto.`
+    : "Nothing else to pick: these cards each have only one layout that suits their content.") +
+    (result.theme ? ` For an even bigger change, try the “${result.theme}” theme.`
+      : " More themes arrive in a later update (M7) for an even bigger change.");
+  showPreview(0);
+  loadVariety();
+}
+
 // ---------- Buttons ----------
 
 $("render-back-btn").onclick = leaveRender;
@@ -191,4 +259,5 @@ for (const [group, key] of [["header-style", "header_style"], ["progress-style",
   }
 }
 $("render-video-btn").onclick = startRender;
+$("mix-btn").onclick = mixItUp;
 $("open-video-btn").onclick = () => api("POST", projectApi("/export/open")).catch((err) => showError(err.message));

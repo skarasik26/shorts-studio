@@ -15,6 +15,8 @@ The video's settings (series label, header style, progress bar) are stored in pr
 
 Cards (M8a) come from each section's "visual" and the card files in app/cards/: the engine there says
 when each element appears and where it sits; the cards layer below draws it with motion.py's entrance.
+Up to two cards stack in a section (M8b). Cards on "Auto" get their layout and entrance from
+app/variety.py's history of recent renders, and every render is added to that history.
 
 Saved per project:  projects/<project>/export/<project>.mp4 and render.json (what it was made from)
 """
@@ -32,7 +34,7 @@ import numpy as np
 import soundfile
 from PIL import Image, ImageChops, ImageDraw
 
-from app import cards, cleanup, motion, music, projects, timing
+from app import cards, cleanup, motion, music, projects, timing, variety
 from app.drawing import FONT_FILES, FONTS_DIR, faded, fit_text, font, mix, rgba, text_tile, wrap  # noqa: F401 (used by tests too)
 from app.cleanup import find_ffmpeg
 
@@ -249,7 +251,8 @@ def caption_groups(sections: list[dict]) -> list[dict]:
 
 
 def timed_cards(section: dict) -> list[dict]:
-    """The section's cards, each with its entrance style and when each of its elements appears."""
+    """The section's cards, each with its entrance style and when each of its elements appears.
+    ("index" is the card's place in the section's list, counting cards that can't be drawn yet.)"""
     found = cards.section_cards(section)
     if not found:
         return []
@@ -258,7 +261,8 @@ def timed_cards(section: dict) -> list[dict]:
     else:
         base = section["title_at"] + cards.FALLBACK_DELAY
     times = cards.element_times(found, section["words"], section.get("lines", []), base, section["end"])
-    return [{"card": card, "style": cards.used_entrance(card), "times": when} for card, when in zip(found, times)]
+    return [{"card": card, "style": cards.used_entrance(card), "times": when, "index": card["index"]}
+            for card, when in zip(found, times)]
 
 
 def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | None = None) -> dict:
@@ -290,7 +294,7 @@ def build_timeline(project_id: str) -> dict:
     """The project's timeline from its recordings. Cleans and times any section that needs it first
     (timing a section takes a few seconds). Sections that aren't recorded yet are left out."""
     project = projects.load_project(project_id)
-    by_id = {s["id"]: s for s in project["sections"]}
+    by_id = {s["id"]: s for s in variety.resolved_sections(project)}  # with Auto's picks
     recorded, missing = music.voice_sections(project_id)
     sections, offset = [], 0.0
     for item in recorded:
@@ -330,7 +334,7 @@ def preview_timeline(project_id: str) -> dict:
     project = projects.load_project(project_id)
     wpm = projects.get_settings()["teleprompter_wpm"]
     sections, offset = [], 0.0
-    for section in project["sections"]:
+    for section in variety.resolved_sections(project):  # with Auto's picks
         timed = timing.timing_info(project_id, section["id"])
         cleaned = cleanup.cleaned_info(project_id, section["id"])
         lines = [l for l in section["lines"] if l.strip()]
@@ -357,9 +361,12 @@ def find_timeline_section(timeline: dict, section_id: str) -> dict:
 def section_preview_info(project_id: str, section_id: str) -> dict:
     """How long the section is in its preview, and whether that's measured or estimated."""
     section = find_timeline_section(preview_timeline(project_id), section_id)
-    return {"length": round(section["end"] - section["start"], 3), "estimated": section["estimated"],
-            "cards": [{"times": {k: round(v - section["start"], 3) for k, v in c["times"].items()}}
-                      for c in section["cards"]]}
+    # One entry per card in the section's list (None for a card with nothing to draw yet).
+    count = max([c["index"] + 1 for c in section["cards"]], default=0)
+    times = [None] * count
+    for c in section["cards"]:
+        times[c["index"]] = {"times": {k: round(v - section["start"], 3) for k, v in c["times"].items()}}
+    return {"length": round(section["end"] - section["start"], 3), "estimated": section["estimated"], "cards": times}
 
 
 def section_preview_frame(project_id: str, section_id: str, t: float) -> Image.Image:
@@ -553,6 +560,8 @@ def draw_cards(scene, canvas: Image.Image, t: float) -> None:
             if look["alpha"] <= 0:
                 continue
             image, x, y = p.image, CARD_MARGIN + p.x, top + p.y + look["rise"]
+            if p.animate is not None:  # a number counting up, a bar filling, ...
+                image = p.image_at(motion.fill(t, timed["times"][p.key]))
             if look["reveal"] < 1:
                 image = revealed(image, look["reveal"], look["soft"])
             if look["scale"] != 1:
@@ -617,14 +626,21 @@ class Scene:
 
     def placed_cards(self, section: dict):
         """The section's cards drawn and stacked in its card area, worked out once per section:
-        (area, [(timed card, pieces, top inside the area), ...])."""
+        (area, [(timed card, pieces, top inside the area), ...]).
+        Two cards that don't both fit at full size share the room in proportion to their full heights."""
         if section["id"] not in self._placed:
             area = card_area(self, section)
             width = area[2] - area[0] - 2 * CARD_MARGIN
             room = area[3] - area[1] - 2 * CARD_MARGIN
+            drawn = [(timed, *cards.prepare(timed["card"], width, room, self.colors)) for timed in section["cards"]]
+            drawn = [item for item in drawn if item[1]]
+            gaps = CARD_STACK_GAP * max(0, len(drawn) - 1)
+            total = sum(height for _, _, height in drawn)
+            if len(drawn) > 1 and total + gaps > room:
+                drawn = [(timed, *cards.prepare(timed["card"], width, int((room - gaps) * height / total), self.colors))
+                         for timed, _, height in drawn]
             stacked, y = [], CARD_MARGIN
-            for timed in section["cards"]:
-                pieces, height = cards.prepare(timed["card"], width, room - (y - CARD_MARGIN), self.colors)
+            for timed, pieces, height in drawn:
                 if pieces:
                     stacked.append([timed, pieces, y])
                     y += height + CARD_STACK_GAP
@@ -728,6 +744,9 @@ def render_video(project_id: str, on_progress=lambda stage, done, total: None) -
             raise RenderError("ffmpeg couldn't make the video: " + log.read().decode(errors="replace")[-600:])
     on_progress("finishing", frames, frames)
     temp_out.replace(export_path(project_id))
+    project = projects.load_project(project_id)
+    look = variety.look_of(timeline["sections"], project.get("template") or "blank", timeline["settings"]["theme"])
+    variety.record_render(project, look)  # so the next video on Auto picks other layouts
     result = {
         "version": RENDER_VERSION,
         "file": str(export_path(project_id)),
@@ -736,6 +755,7 @@ def render_video(project_id: str, on_progress=lambda stage, done, total: None) -
         "sections": [s["name"] for s in timeline["sections"]],
         "missing": [s["name"] for s in timeline["missing"]],
         "settings": timeline["settings"],
+        "look": look,
         "rendered": projects.now(),
     }
     projects.write_json(folder / "render.json", result)

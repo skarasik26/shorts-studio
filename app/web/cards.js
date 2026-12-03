@@ -1,7 +1,9 @@
-// Shorts Studio: the Cards panel in the script editor (M8a).
-// Each section can hold an illustration card (a headline, code, a chat, a bullet list). The form for
-// each card type is built from the fields its Python file declares (GET /api/cards), so new card
-// types appear here without changing this file.
+// Shorts Studio: the Cards panel in the script editor (M8a, M8b).
+// Each section can hold up to two illustration cards, stacked (a headline, code, a chat, a quiz...).
+// The form for each card type is built from the fields its Python file declares (GET /api/cards), so
+// new card types appear here without changing this file.
+// "Auto" layout and entrance: Python picks the ones you've used least in recent videos, and the
+// report below says what it picked, so the labels can show it ("Auto (Phone frame)").
 // Timing: each element of a card (a code line, a message...) can have a cue: a word in this section's
 // script. Click "Pick word", then click the word. Python checks the cues after every save and says
 // which ones are broken (their word was edited out of the script).
@@ -71,10 +73,10 @@ function updateCueWarning(section) {
 
 // The button in a section's header row that opens its Cards panel.
 function cardsToggle(section) {
-  const count = sectionCardsOf(section).length;
+  const names = sectionCardsOf(section).map((c) => (cardType(c.type) || {}).name || "?");
   return el("button", {
     className: "cards-toggle" + (openPanels.has(section.id) ? " on" : ""),
-    textContent: count ? `🃏 Card: ${(cardType(sectionCardsOf(section)[0].type) || {}).name || "?"}` : "🃏 Cards",
+    textContent: names.length ? `🃏 ${names.join(" + ")}` : "🃏 Cards",
     title: "Illustration cards shown between the header and the captions",
     onclick: () => {
       if (openPanels.has(section.id)) openPanels.delete(section.id);
@@ -114,7 +116,7 @@ function fillCardsPanel(section, panel) {
   const cards = sectionCardsOf(section);
   const editors = cards.map((card, i) => cardEditor(section, card, i));
   const adders = cards.length < cardTypes.max_cards ? [
-    el("p", { className: "field-label", textContent: cards.length ? "Add another card" : "Add a card" }),
+    el("p", { className: "field-label", textContent: cards.length ? "Add a second card (it goes under the first)" : "Add a card" }),
     el("div", { className: "card-type-picker" }, cardTypes.types.map((t) => el("button", {
       title: t.description, onclick: () => addCard(section, t.id),
     }, [el("strong", { textContent: t.name }), el("small", { textContent: t.description })]))),
@@ -146,6 +148,15 @@ function addCard(section, typeId) {
   saveNow();
 }
 
+// Swap a card with the one above it (the top card is drawn first, and its parts appear first).
+function moveCardUp(section, index) {
+  const list = section.visual.cards;
+  [list[index - 1], list[index]] = [list[index], list[index - 1]];
+  if (picking && picking.sectionId === section.id) picking = null;
+  renderSections();
+  saveNow();
+}
+
 function removeCard(section, index) {
   const card = sectionCardsOf(section)[index];
   if (!confirm(`Remove the ${(cardType(card.type) || {}).name || ""} card from "${section.name}"?`)) return;
@@ -163,14 +174,17 @@ function cardEditor(section, card, index) {
       el("button", { textContent: "Remove", onclick: () => removeCard(section, index) })]);
   }
   const report = (cardReport[section.id] || [])[index];
-  const layoutSelect = el("select", { onchange: () => { card.layout = layoutSelect.value; saveNow(); } }, [
+  const autoTitle = "Auto picks the one you've used least in recent videos, so it can change after each " +
+    "render (that's what keeps videos from looking alike). Pick one yourself to keep it.";
+  const layoutSelect = el("select", { title: autoTitle, onchange: () => { card.layout = layoutSelect.value; saveNow(); } }, [
     el("option", { value: "auto", textContent: "Auto" + (report && card.layout === "auto"
       ? ` (${(type.layouts.find((l) => l[0] === report.layout) || [, ""])[1]})` : "") }),
     ...type.layouts.map(([id, label]) => el("option", { value: id, textContent: label })),
   ]);
   layoutSelect.value = card.layout;
-  const entranceSelect = el("select", { onchange: () => { card.entrance = entranceSelect.value; saveNow(); } }, [
-    el("option", { value: "auto", textContent: `Auto (${ENTRANCE_LABELS[type.entrance]})` }),
+  const autoEntrance = report && card.entrance === "auto" ? report.entrance : type.entrance;
+  const entranceSelect = el("select", { title: autoTitle, onchange: () => { card.entrance = entranceSelect.value; saveNow(); } }, [
+    el("option", { value: "auto", textContent: `Auto (${ENTRANCE_LABELS[autoEntrance] || autoEntrance})` }),
     ...cardTypes.entrances.map((id) => el("option", { value: id, textContent: ENTRANCE_LABELS[id] || id })),
   ]);
   entranceSelect.value = card.entrance;
@@ -187,6 +201,8 @@ function cardEditor(section, card, index) {
         rerenderPanel(section);
         saveNow();
       } }),
+    index > 0 ? el("button", { className: "icon", textContent: "↑", title: "Move this card above the other one",
+      onclick: () => moveCardUp(section, index) }) : "",
     el("button", { className: "icon danger", textContent: "✕", title: "Remove this card", onclick: () => removeCard(section, index) }),
   ]);
   const form = el("div", { className: "card-form" }, type.fields.map((f) => fieldEditor(section, card.content, f)));

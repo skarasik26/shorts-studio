@@ -275,7 +275,8 @@ kbd {
 }
 .cards-panel > .cards-main:only-child { grid-column: 1 / -1; }
 .card-type-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
-.card-type-picker button { text-align: left; background: var(--bg); padding: 8px 10px; }
+.card-type-picker button { text-align: left; background: var(--bg); padding: 8px 10px;
+  display: flex; flex-direction: column; justify-content: flex-start; }
 .card-type-picker strong { display: block; }
 .card-type-picker small { color: var(--muted); }
 .card-editor { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--bg); }
@@ -325,3 +326,8 @@ kbd {
 .section-preview .preview-time .wpm-value { min-width: 3.5em; }
 .preview-note { display: block; font-size: .78rem; line-height: 1.35; }
 @media (max-width: 760px) { .cards-panel { grid-template-columns: 1fr; } }
+
+/* ---------- M8b: Variety panel on the Render page ---------- */
+.variety-status { margin: 0 0 12px; font-size: .9rem; line-height: 1.4; }
+.variety-status.note { color: var(--accent); }
+#mix-result { margin: 10px 0 0; font-size: .85rem; }

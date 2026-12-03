@@ -26,6 +26,7 @@ FIELDS = [
 ]
 LAYOUTS = [("editor", "Editor window"), ("terminal", "Terminal"), ("before_after", "Before / after")]
 ENTRANCE = "type-on"
+ENTRANCES = ("type-on", "wipe", "fade")
 SAMPLE = {
     "file": "average.py",
     "code": ["def average(nums):", "    if not nums:", "        return 0  # fixed!", "    return sum(nums) / len(nums)"],

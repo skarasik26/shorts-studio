@@ -329,3 +329,128 @@ def test_api_card_types_report_and_section_preview(srv):
 
     assert call(srv, "GET", f"/api/projects/{pid}/sections/s-nope/preview")[0] == 400
     assert call(srv, "GET", "/api/projects/no-such/cards")[0] == 404
+
+
+# ---------- M8b: the second set of cards, stacked cards, parts that change as they appear ----------
+
+def test_m8b_card_types_are_found():
+    assert set(cards.card_types()) >= {"headline", "code", "chat", "bullets",
+                                       "quiz", "edit", "icongrid", "stat", "cta"}
+    assert cards.MAX_CARDS == 2
+    for module in cards.card_types().values():
+        assert set(cards.auto_entrances(module)) <= set(motion.ENTRANCE_STYLES)
+
+
+TALL = {"code": {"file": "a.py", "code": [f"line_{i} = {i}" for i in range(14)], "badge": "Done", "before": []},
+        "bullets": {"heading": "Lots", "bullets": [f"Point number {i} goes here" for i in range(6)], "icons": []}}
+
+
+@pytest.mark.parametrize("name,header", HEADERS)
+def test_two_stacked_cards_never_overlap_and_stay_in_the_area(name, header):
+    types = list(cards.card_types())
+    pairs = [(a, b) for a in types for b in types] + [("code", "bullets"), ("bullets", "code")]
+    for a, b in pairs:
+        first = card(a, content=TALL.get(a) if (a, b) == ("code", "bullets") else None)
+        second = card(b, content=TALL.get(b) if (a, b) == ("code", "bullets") else None)
+        s = scene_of([section(name, [first, second])], header)
+        area, placed = s.placed_cards(s.timeline["sections"][0])
+        assert len(placed) == 2, (a, b)
+        (_, top_pieces, top_y), (_, bottom_pieces, bottom_y) = placed
+        top_box, bottom_box = cards.pieces_box(top_pieces), cards.pieces_box(bottom_pieces)
+        assert top_y + top_box[3] <= bottom_y + bottom_box[1], (a, b, "the cards overlap")
+        assert bottom_y + bottom_box[3] <= area[3] - area[1], (a, b, "the second card spills out")
+    # And the drawn frame, for a tall pair, stays inside the card area.
+    s = scene_of([section(name, [card("code", content=TALL["code"]), card("bullets", content=TALL["bullets"])])], header)
+    area, _ = s.placed_cards(s.timeline["sections"][0])
+    box = s.frame(8.5, skip=("background", "top_bar", "header", "captions")).getchannel("A").getbbox()
+    assert box[0] >= area[0] and box[1] >= area[1] and box[2] <= area[2] and box[3] <= area[3]
+
+
+def test_two_cards_take_turns_and_keep_their_gaps():
+    s = scene_of([section("#2 Studying", [card("chat"), card("quiz")])])
+    first, second = s.timeline["sections"][0]["cards"]
+    assert max(first["times"].values()) < min(second["times"].values())  # no cues: the top card goes first
+    assert min(gaps({**{f"a{k}": v for k, v in first["times"].items()},
+                     **{f"b{k}": v for k, v in second["times"].items()}})) >= cards.MIN_GAP - 1e-9
+
+
+def test_a_number_counts_up_and_a_bar_fills_while_appearing():
+    for layout in ("count", "bar", "ring"):
+        c = card("stat", layout, content={"number": "1,250", "label": "", "compare": "500", "compare_label": ""})
+        s = scene_of([section("#1 Coding", [c])])
+        sec = s.timeline["sections"][0]
+        _, placed = s.placed_cards(sec)
+        number = next(p for p in placed[0][1] if p.key == "number")
+        assert number.animate is not None
+        start, middle, end = number.image_at(0.0), number.image_at(0.5), number.image_at(1.0)
+        assert start.size == middle.size == end.size
+        assert not np.array_equal(np.asarray(middle), np.asarray(end)), layout
+        # In the video: part-way differs from settled, and it's done counting a moment later.
+        area, _ = s.placed_cards(sec)
+        x, y = area[0] + render.CARD_MARGIN + number.x, area[1] + placed[0][2] + number.y
+        box = tuple(round(v) for v in (x, y, x + number.image.width, y + number.image.height))
+        t0 = sec["cards"][0]["times"]["number"]
+        shot = lambda t: np.asarray(s.frame(t, skip=("background", "top_bar", "header", "captions")).crop(box))
+        assert not np.array_equal(shot(t0 + 0.4), shot(t0 + motion.FILL_LENGTH + 0.05)), layout
+        assert np.array_equal(shot(t0 + motion.FILL_LENGTH + 0.05), shot(8.5)), layout
+
+
+def test_count_up_keeps_the_way_the_number_is_written():
+    stat = cards.card_types()["stat"]
+    assert stat.shown("$1,200.5k", 0.5) == "$600.2k" or stat.shown("$1,200.5k", 0.5) == "$600.3k"
+    assert stat.shown("87%", 0.0) == "0%" and stat.shown("87%", 1.0) == "87%"
+    assert stat.shown("Half", 0.3) == "Half"  # not a number: shown as written
+    assert stat.layout_fits({"number": "87%", "compare": ""}, "ring")
+    assert not stat.layout_fits({"number": "3x", "compare": ""}, "ring")
+
+
+def test_quiz_reveals_the_right_answer_only_when_asked():
+    quiz = cards.card_types()["quiz"]
+    keys = [k for k, _ in quiz.elements({**quiz.SAMPLE, "answer": "2"}, "list")]
+    assert keys == ["question", "option-0", "option-1", "answer"]
+    assert "answer" not in dict(quiz.elements({**quiz.SAMPLE, "answer": "none"}, "list"))
+    assert "answer" not in dict(quiz.elements({**quiz.SAMPLE, "answer": "4"}, "list"))  # only 2 answers
+
+
+# ---------- M8b: "Auto" picks what's been used least ----------
+
+def auto_section(*the_cards, sid="s-a"):
+    return {"id": sid, "name": "S", "lines": [], "visual": {"cards": list(the_cards)}}
+
+
+def picked(sections):
+    return [(c["type"], cards.used_layout(c), cards.used_entrance(c))
+            for s in sections for c in cards.section_cards(s)]
+
+
+def test_auto_with_no_history_picks_the_first_layout_that_suits():
+    got = picked(cards.apply_auto([auto_section(card("code"), card("chat"))]))
+    assert got == [("code", "editor", "type-on"), ("chat", "bubbles", "pop")]
+
+
+def test_auto_favors_the_least_used_layout_and_entrance():
+    usage = {"layouts": {"chat/bubbles": (3, 5), "chat/phone": (1, 9)},
+             "entrances": {"chat/pop": (2, 4), "chat/slide-up": (1, 2)}}
+    got = picked(cards.apply_auto([auto_section(card("chat"))], usage))
+    assert got == [("chat", "thread", "fade")]  # thread and fade were never used
+    usage["layouts"]["chat/thread"] = (1, 3)
+    assert picked(cards.apply_auto([auto_section(card("chat"))], usage))[0][1] == "thread"  # tie with phone: used longer ago
+    # A picked layout is never overridden, and only layouts that suit the content are used.
+    assert picked(cards.apply_auto([auto_section(card("chat", "phone"))], usage))[0][1] == "phone"
+    code = cards.apply_auto([auto_section(card("code", content=sample_for("code", "before_after")))], usage)
+    assert picked(code)[0][1] == "before_after"
+
+
+def test_cards_of_one_type_in_one_video_get_different_layouts_but_the_same_entrance():
+    sections = [auto_section(card("bullets"), sid=f"s-{i}") for i in range(4)]
+    got = picked(cards.apply_auto(sections))
+    assert [layout for _, layout, _ in got] == ["dots", "checklist", "numbered", "cards"]
+    assert len({entrance for _, _, entrance in got}) == 1
+
+
+def test_auto_picks_are_never_saved():
+    p = projects.create_project("No picks saved", "blank")
+    c = {**card("chat"), "auto_layout": "phone", "auto_entrance": "fade"}
+    saved = projects.save_project(p["id"], p["name"], [{"id": None, "name": "S", "lines": [], "visual": {"cards": [c]}}])
+    stored = saved["sections"][0]["visual"]["cards"][0]
+    assert "auto_layout" not in stored and "auto_entrance" not in stored

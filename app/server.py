@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import cards, cleanup, music, projects, render, timing
+from app import cards, cleanup, music, projects, render, timing, variety
 from app.drawing import icon_names
 from app.recorder import Recorder, RecorderError, audio_path, list_mics
 from app.recorder import list_takes as takes_summary
@@ -443,12 +443,13 @@ def get_icons():
 
 @app.get("/api/projects/{project_id}/cards")
 def get_card_report(project_id: str):
-    """For each section: its cards' layouts in use, elements, and cue states (ok, broken, or none)."""
+    """For each section: its cards' layouts in use (Auto's picks included), elements, and cue states
+    (ok, broken, or none)."""
     try:
         project = projects.load_project(project_id)
     except projects.ProjectError as err:
         raise user_error(err)
-    return {s["id"]: cards.cue_report(s) for s in project["sections"]}
+    return {s["id"]: cards.cue_report(s) for s in variety.resolved_sections(project)}
 
 
 @app.get("/api/projects/{project_id}/sections/{section_id}/preview")
@@ -470,6 +471,26 @@ def get_section_preview_frame(project_id: str, section_id: str, t: float = 0.0):
     data = io.BytesIO()
     image.save(data, "JPEG", quality=90)
     return Response(data.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+# ---------- Variety (M8b) ----------
+
+@app.get("/api/projects/{project_id}/variety")
+def get_variety(project_id: str):
+    """How this video compares with recent renders of other projects (repeat warning, "very similar" note)."""
+    try:
+        return variety.check(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.post("/api/projects/{project_id}/variety/mix")
+def mix_it_up(project_id: str):
+    """Re-pick the layouts and animation of every card on Auto."""
+    try:
+        return variety.mix_it_up(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
 
 
 # Serve the web pages. This line must come after the /api routes above.

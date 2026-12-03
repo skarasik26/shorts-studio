@@ -21,6 +21,7 @@ FIELDS = [
 ]
 LAYOUTS = [("bubbles", "Bubbles"), ("phone", "Phone frame"), ("thread", "Thread")]
 ENTRANCE = "pop"
+ENTRANCES = ("pop", "slide-up", "fade")
 SAMPLE = {"name": "Claude", "messages": [
     {"who": "me", "text": "Explain recursion step by step"},
     {"who": "them", "text": "Step 1: a function that calls itself on a smaller version of the problem..."},

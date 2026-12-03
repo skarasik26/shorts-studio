@@ -341,6 +341,28 @@ check captions against text we already know without you recording anything.
 - Test: the contract test covers the new cards; stacked cards don't overlap; the warning fires on an
   exact match within the last 10 renders and not otherwise; "Mix it up" changes the fingerprint
   or the layouts.
+- How it turned out: the five types are `quiz.py`, `edit.py`, `icongrid.py`, `stat.py`, `cta.py`.
+  Some parts change while they appear (a number counting up, a bar or ring filling, the strike-through
+  being drawn, the swipe): a card gives a "draw me this far along" function instead of a finished
+  picture (`cards.animated`), and `motion.fill` sets the pace (1 s), so cards still never time themselves.
+  Quiz: "Auto" uses the 2×2 grid only for 3–4 answers and the big buttons only for 2. Big stat: the
+  ring needs a percentage, and the bar needs a percentage or a number to compare with.
+  Two cards stack in a section; if both don't fit at full size, they share the room in proportion to their size.
+  The variety logic is `app/variety.py`. History (`projects/_history.json`, last 60 entries): each render
+  adds its format (the template), theme, card types in order, and the layouts and entrances used.
+  "Auto" picks the layout used least in the last 12 history entries (ties: used longest ago, then the
+  card's own order). Each pick counts straight away, so two cards of one type in one video differ.
+  Entrances work the same, from a short list of styles each card declares (`ENTRANCES`), and stay the
+  same per card type within one video. Picks are worked out fresh each time and never saved, and the
+  editor, previews and render all use the same ones. So after a render, the editor's "Auto (…)" label
+  may change: that is the next video's pick.
+  The warning compares with the last 10 renders of *other* projects (re-rendering the same project
+  makes the same video, so it isn't counted). It says whether the layouts also match.
+  "Very similar": ≥60% of the cards in the same order, in a video with ≥3 cards.
+  "Mix it up" logs the current Auto picks as used, so "least used" moves elsewhere. If that alone
+  changes nothing (a tie), it turns the tie-breaker, saved as `"variety": {"turn": n}` in project.json.
+  It only touches cards on Auto, and it names another theme when there is one (only "Ember" until M7).
+- Status: built and tested; waiting for Sean's "Done when" check.
 
 **M7: Polish** (after M8b)
 - Build: 3–4 ready-made themes plus a **"My brand" palette** editor (pick each theme color, preview it,

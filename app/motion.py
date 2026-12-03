@@ -67,6 +67,16 @@ WIPE_EDGE = 0.12        # wipe's soft edge, as a share of the element's width
 CARD_EXIT = EXIT        # cards dim and fade with the header at the end of their section
 
 
+# Some elements also change while they come in (M8b): a number counting up, a bar or ring filling,
+# a strike-through being drawn, a swipe. They ask `fill` how far along that change is.
+FILL_LENGTH = 1.0       # seconds a count-up, fill, or swipe takes
+
+
+def fill(t: float, start: float, length: float = FILL_LENGTH) -> float:
+    """How far (0 to 1, eased) an element's change is: starts with its entrance, slows to a stop."""
+    return ease_out(progress(t, start, length)) if t < start + length else 1.0
+
+
 def ease_out_back(p: float) -> float:
     """Like ease_out, but goes slightly past 1 before settling: the "pop" feel."""
     p = clamp(p)

@@ -12,6 +12,7 @@ form from the fields it declares, so adding a card type touches no other file. A
     elements(content, layout)  [(key, label), ...]: the parts that appear one by one, in order
     draw(content, layout, kit) → [Piece, ...]: where each part sits (see app/drawing.Kit)
     layout_fits(content, layout) → bool   (optional) whether "Auto" may pick that layout
+    ENTRANCES              (optional) the entrance styles "Auto" may vary between (ENTRANCE first)
     LAYOUT_SAMPLES         (optional) {layout: content} for layouts SAMPLE doesn't fill (used by tests)
 
 FIELD KINDS: "text" (one line), "lines" (one row per item), "choice" (pick one of "options"),
@@ -19,6 +20,11 @@ FIELD KINDS: "text" (one line), "lines" (one row per item), "choice" (pick one o
 
 **Cards never animate themselves.** They say where each element sits. The engine decides *when*
 each element appears (from your voice), and motion.py decides *how* (pop, slide-up, fade, ...).
+A part that changes as it comes in (a number counting up, a bar filling) gives a function instead of
+a finished picture: "draw me when the change is this far along (0 to 1)". See `animated`.
+
+**Auto.** A card left on "Auto" layout or entrance gets one picked for it by `apply_auto`: of the
+layouts that suit its content, the one used least in recent videos (app/variety.py keeps that history).
 
 **Cues.** An element can be tied to a word of the section's script: it starts appearing 0.1 s
 before you say that word. A cue is saved as {"line", "word", "text"} (the word's position and the
@@ -32,6 +38,7 @@ A card as saved in project.json, inside a section's "visual":
 
 import importlib
 import pkgutil
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -40,7 +47,7 @@ from PIL import Image
 from app import motion
 from app.drawing import Kit, is_icon
 
-MAX_CARDS = 1            # cards per section (two stacked cards arrive in M8b)
+MAX_CARDS = 2            # cards per section, stacked one under the other
 CUE_LEAD = 0.1           # an element starts this long before its cue word is said
 MIN_GAP = 0.25           # elements never pop closer together than this (seconds)
 FALLBACK_DELAY = 0.25    # with no cues, a card starts this long after its section's title appears
@@ -57,12 +64,23 @@ class CardError(Exception):
 class Piece:
     """One drawn part of a card: an image placed at (x, y) inside the card.
     `key` is the element it belongs to (it appears with that element). `frame` marks background boxes
-    (a code window, a list panel), which fade in rather than being typed or wiped on."""
+    (a code window, a list panel), which fade in rather than being typed or wiped on. `animate`, if
+    set, draws the piece part-way through its change (0 to 1); `image` is how it looks at the end."""
     key: str
     image: Image.Image
     x: float
     y: float
     frame: bool = False
+    animate: Callable[[float], Image.Image] | None = None
+
+    def image_at(self, share: float) -> Image.Image:
+        """The piece `share` of the way through its change (the finished image if it has none)."""
+        if self.animate is None or share >= 1:
+            return self.image
+        image = self.animate(max(0.0, share))
+        if image.size != self.image.size:  # the engine shrank this card to fit: shrink the same way
+            image = image.resize(self.image.size, Image.Resampling.LANCZOS)
+        return image
 
 
 def piece(key: str, image: Image.Image, x: float = 0, y: float = 0, frame: bool = False) -> Piece | None:
@@ -72,6 +90,22 @@ def piece(key: str, image: Image.Image, x: float = 0, y: float = 0, frame: bool 
     if not box:
         return None
     return Piece(key, image.crop(box), x + box[0], y + box[1], frame)
+
+
+def animated(key: str, draw_at: Callable[[float], Image.Image], x: float = 0, y: float = 0,
+             frame: bool = False) -> Piece | None:
+    """A Piece that changes as it comes in. `draw_at(share)` draws it `share` (0 to 1) of the way
+    through its change, always on a canvas of the same size; draw_at(1) is how it ends up.
+    The piece's box covers it at the start, middle and end (a number counting up can be a little wider
+    part-way, e.g. "8" before "11")."""
+    image = draw_at(1.0)
+    boxes = [b for b in (draw_at(s).getchannel("A").getbbox() for s in (0.0, 0.5)) if b]
+    final_box = image.getchannel("A").getbbox()
+    if not final_box:
+        return None
+    box = (min(b[0] for b in boxes + [final_box]), min(b[1] for b in boxes + [final_box]),
+           max(b[2] for b in boxes + [final_box]), max(b[3] for b in boxes + [final_box]))
+    return Piece(key, image.crop(box), x + box[0], y + box[1], frame, lambda share: draw_at(share).crop(box))
 
 
 # ---------- Finding the card types ----------
@@ -84,6 +118,14 @@ def check_card_type(module) -> None:
         raise CardError(f"Card file {module.__name__} needs 2-4 layouts")
     if module.ENTRANCE not in motion.ENTRANCE_STYLES:
         raise CardError(f"Card file {module.__name__} has an unknown entrance style: {module.ENTRANCE!r}")
+    if any(style not in motion.ENTRANCE_STYLES for style in auto_entrances(module)):
+        raise CardError(f"Card file {module.__name__} lists an unknown style in ENTRANCES")
+
+
+def auto_entrances(module) -> list[str]:
+    """The entrance styles "Auto" may use for this card type: its own first, then any others it lists."""
+    extra = getattr(module, "ENTRANCES", ())
+    return [module.ENTRANCE] + [style for style in extra if style != module.ENTRANCE]
 
 
 @lru_cache(maxsize=1)
@@ -104,7 +146,7 @@ def describe() -> dict:
     return {
         "types": [{"id": type_id, "name": m.NAME, "description": m.DESCRIPTION, "fields": m.FIELDS,
                    "layouts": [list(l) for l in m.LAYOUTS], "entrance": m.ENTRANCE, "sample": m.SAMPLE}
-                  for type_id, m in card_types().items()],
+                  for type_id, m in sorted(card_types().items(), key=lambda item: item[1].NAME.lower())],
         "entrances": list(motion.ENTRANCE_STYLES),
         "max_cards": MAX_CARDS,
     }
@@ -176,13 +218,19 @@ def clean_card(card) -> dict | None:
         return card
     layouts = [l[0] for l in module.LAYOUTS]
     cues = card.get("cues") if isinstance(card.get("cues"), dict) else {}
-    return {
+    cleaned = {
         "type": card["type"],
         "layout": card.get("layout") if card.get("layout") in layouts else "auto",
         "entrance": card.get("entrance") if card.get("entrance") in motion.ENTRANCE_STYLES else "auto",
         "content": clean_content(module, card.get("content")),
         "cues": {str(key)[:40]: cleaned for key, raw in cues.items() if (cleaned := clean_cue(raw))},
     }
+    # What "Auto" picked for this video (set by apply_auto; never saved in project.json).
+    if card.get("auto_layout") in layouts:
+        cleaned["auto_layout"] = card["auto_layout"]
+    if card.get("auto_entrance") in motion.ENTRANCE_STYLES:
+        cleaned["auto_entrance"] = card["auto_entrance"]
+    return cleaned
 
 
 def clean_visual(visual, lines: list[str]):
@@ -191,6 +239,9 @@ def clean_visual(visual, lines: list[str]):
         return None
     raw = visual.get("cards") if isinstance(visual.get("cards"), list) else []
     cards = [c for c in (clean_card(card) for card in raw) if c][:MAX_CARDS]
+    for card in cards:  # Auto's picks are worked out fresh for every video, so they're never saved
+        card.pop("auto_layout", None)
+        card.pop("auto_entrance", None)
     words = script_words(lines)
     for card in cards:
         for cue in card.get("cues", {}).values():
@@ -201,33 +252,98 @@ def clean_visual(visual, lines: list[str]):
 
 
 def section_cards(section: dict) -> list[dict]:
-    """The section's cards that can be drawn (known type, at least one element)."""
+    """The section's cards that can be drawn (known type, at least one element). Each remembers its
+    place in the section's list as "index" (the editor counts empty cards too)."""
     visual = section.get("visual")
     raw = visual.get("cards", []) if isinstance(visual, dict) else []
     cards = []
-    for card in raw[:MAX_CARDS]:
+    for index, card in enumerate(raw[:MAX_CARDS]):
         card = clean_card(card)
         if card and card["type"] in card_types() and card_elements(card):
-            cards.append(card)
+            cards.append({**card, "index": index})
     return cards
 
 
 # ---------- Layouts and elements ----------
 
-def used_layout(card: dict) -> str:
-    """The layout to draw: the one picked, or on "Auto" the first one that suits the content."""
+def fitting_layouts(card: dict) -> list[str]:
+    """The layouts that suit the card's content (all of them if the card doesn't say)."""
     module = card_types()[card["type"]]
+    fits = getattr(module, "layout_fits", lambda content, layout: True)
+    return [layout for layout, _ in module.LAYOUTS if fits(card["content"], layout)] or [module.LAYOUTS[0][0]]
+
+
+def used_layout(card: dict) -> str:
+    """The layout to draw: the one picked, or on "Auto" what apply_auto chose (else the first that suits)."""
     if card["layout"] != "auto":
         return card["layout"]
-    fits = getattr(module, "layout_fits", lambda content, layout: True)
-    for layout, _ in module.LAYOUTS:
-        if fits(card["content"], layout):
-            return layout
-    return module.LAYOUTS[0][0]
+    fitting = fitting_layouts(card)
+    return card["auto_layout"] if card.get("auto_layout") in fitting else fitting[0]
 
 
 def used_entrance(card: dict) -> str:
-    return card["entrance"] if card["entrance"] != "auto" else card_types()[card["type"]].ENTRANCE
+    if card["entrance"] != "auto":
+        return card["entrance"]
+    return card.get("auto_entrance") or card_types()[card["type"]].ENTRANCE
+
+
+# ---------- Auto: pick what's been used least lately ----------
+
+def least_used(prefix: str, options: list[str], counts: dict, turn: int) -> str:
+    """The option used least (by `counts`: {"type/option": (times used, when last used)}). Ties go to the
+    one used longest ago, then to the card's own order, rotated by `turn` (what "Mix it up" changes)."""
+    n = len(options)
+
+    def rank(item):
+        i, option = item
+        used, last = counts.get(f"{prefix}/{option}", (0, -1))
+        return used, last, (i - turn) % n
+
+    return min(enumerate(options), key=rank)[1]
+
+
+def apply_auto(sections: list[dict], usage: dict | None = None, turn: int = 0) -> list[dict]:
+    """Copies of the sections where every card on "Auto" knows the layout and entrance it gets.
+
+    `usage` says how often each layout and entrance appeared in recent videos (from app/variety.py):
+    {"layouts": {"code/editor": (times used, when last used)}, "entrances": {"code/type-on": (...)}}.
+    - Layout: of those that suit the content, the least used. Cards are taken in video order and each
+      pick counts as a use, so two cards of the same type in one video get different layouts.
+    - Entrance: the least used of the card type's styles, the same for that type all through the video.
+    `turn` changes how ties are broken ("Mix it up" turns it when a new history alone isn't enough).
+    """
+    usage = usage or {}
+    layouts = dict(usage.get("layouts", {}))
+    entrances = dict(usage.get("entrances", {}))
+    per_type, now = {}, 10 ** 6  # picks made for this video count as more recent than any history
+    result = []
+    for section in sections:
+        visual = section.get("visual")
+        if not isinstance(visual, dict) or not isinstance(visual.get("cards"), list):
+            result.append(section)
+            continue
+        picked = []
+        for raw in visual["cards"]:
+            card = clean_card(raw)
+            if not card or card["type"] not in card_types():
+                picked.append(raw)
+                continue
+            card.pop("auto_layout", None)
+            card.pop("auto_entrance", None)
+            if card["layout"] == "auto":
+                choice = least_used(card["type"], fitting_layouts(card), layouts, turn)
+                key = f"{card['type']}/{choice}"
+                layouts[key] = (layouts.get(key, (0, -1))[0] + 1, now)
+                now += 1
+                card["auto_layout"] = choice
+            if card["entrance"] == "auto":
+                if card["type"] not in per_type:
+                    per_type[card["type"]] = least_used(card["type"], auto_entrances(card_types()[card["type"]]),
+                                                        entrances, turn)
+                card["auto_entrance"] = per_type[card["type"]]
+            picked.append(card)
+        result.append({**section, "visual": {**visual, "cards": picked}})
+    return result
 
 
 def card_elements(card: dict) -> list[tuple[str, str]]:
@@ -277,7 +393,8 @@ def cue_report(section: dict) -> list[dict]:
             index = resolve_cue(cue, words) if cue else None
             state = "none" if not cue else ("ok" if index is not None else "broken")
             elements.append({"key": key, "label": label, "cue": cue, "state": state, "word_index": index})
-        report.append({"layout": used_layout(card), "entrance": used_entrance(card), "elements": elements})
+        report.append({"layout": used_layout(card), "entrance": used_entrance(card),
+                       "fitting": fitting_layouts(card), "elements": elements})
     return report
 
 

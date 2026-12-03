@@ -21,6 +21,7 @@ FIELDS = [
 ]
 LAYOUTS = [("spotlight", "Spotlight (highlight on its own line)"), ("center", "Centered"), ("left", "Left-aligned")]
 ENTRANCE = "pop"
+ENTRANCES = ("pop", "slide-up", "fade")
 SAMPLE = {"text": "5 ways to actually use Claude", "highlight": "Claude",
           "marks": ["1", "2", "3", "4", "5"], "marks_style": "circles"}
 

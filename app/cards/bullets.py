@@ -23,6 +23,7 @@ FIELDS = [
 ]
 LAYOUTS = [("dots", "Dots"), ("checklist", "Checklist"), ("numbered", "Numbered"), ("cards", "Mini-cards")]
 ENTRANCE = "slide-up"
+ENTRANCES = ("slide-up", "pop", "fade")
 SAMPLE = {
     "heading": "Key points",
     "bullets": ["Revenue up 18% in Q3", "Biggest cost: shipping", "Deadline moved to Dec 12"],
