@@ -12,7 +12,8 @@ cards used. That history is used three ways:
    "very similar" note. Warnings never stop a render.
 3. **Mix it up**: re-picks the Auto layouts and animation. It notes the current picks in the history
    (so "least used" moves away from them) and, if that's not enough, turns the tie-breaker until
-   something changes. It also suggests another theme if there is one.
+   something changes. If the theme varies its background (M7), it moves the glows too, and it
+   suggests the theme you've used least lately.
 
 An entry in the history:
     {"kind": "render" or "mix", "project": "my-video", "name": "My video", "time": "...",
@@ -154,7 +155,8 @@ def check(project_id: str) -> dict:
     """For the Render page: this video's look and how it compares with recent renders."""
     look = project_look(project_id)
     auto = sum(1 for card in auto_cards(project_id))
-    return {"look": look, **compare(look, project_id), "auto_cards": auto, "window": REPEAT_WINDOW}
+    return {"look": look, **compare(look, project_id), "auto_cards": auto, "window": REPEAT_WINDOW,
+            "background_varies": theme_varies(project_id)}
 
 
 # ---------- Mix it up ----------
@@ -170,27 +172,42 @@ def auto_picks(project_id: str) -> list[tuple]:
     return [(c["type"], cards.used_layout(c), cards.used_entrance(c)) for c in auto_cards(project_id)]
 
 
-def other_theme(current: str) -> str | None:
+def other_theme(current: str, entries: list[dict] | None = None) -> str | None:
+    """The name of the theme (other than `current`) used least in the last REPEAT_WINDOW renders;
+    ties go to the one listed first (Ember, the other ready-made themes, then yours)."""
     from app import render
 
-    for path in sorted(render.THEMES_DIR.glob("*.json")):
-        if path.stem != current:
-            try:
-                return render.load_theme(path.stem)["name"]
-            except projects.ProjectError:
-                continue
-    return None
+    entries = read_history() if entries is None else entries
+    recent = [e.get("theme") for e in entries if e.get("kind") == "render"][-REPEAT_WINDOW:]
+    others = [t for t in render.list_themes() if t["id"] != current]
+    if not others:
+        return None
+    return min(others, key=lambda t: recent.count(t["id"]))["name"]  # min keeps the first of a tie
+
+
+def theme_varies(project_id: str) -> bool:
+    """Whether this project's theme moves its glows or changes their motion from video to video."""
+    from app import render
+
+    vary = render.load_theme(render.get_video_settings(project_id)["theme"])["vary"]
+    return vary["glows"] or vary["motion"]
 
 
 def mix_it_up(project_id: str) -> dict:
-    """Re-pick the layouts and entrance styles of every card on Auto. Returns what changed:
-    {"changed": bool, "before": [...], "after": [...], "auto_cards": n, "theme": another theme's name or None}."""
+    """Re-pick the layouts and entrance styles of every card on Auto, and (if the theme varies them)
+    move the background glows. Returns what changed:
+    {"changed": bool, "before": [...], "after": [...], "auto_cards": n, "background": bool,
+     "theme": another theme's name or None}."""
     from app import render
 
     project = projects.load_project(project_id)
     before = auto_picks(project_id)
+    background = theme_varies(project_id)
+    if background:  # a new background pick for this project (see render.video_theme)
+        project["variety"] = {**(project.get("variety") or {}), "background": render.background_turn(project) + 1}
+        projects.write_json(projects.project_folder(project_id) / "project.json", project)
     result = {"changed": False, "before": before, "after": before, "auto_cards": len(before),
-              "theme": other_theme(render.get_video_settings(project_id)["theme"])}
+              "background": background, "theme": other_theme(render.get_video_settings(project_id)["theme"])}
     if not before:
         return result
     # Count the current picks as just used, so "least used" now points elsewhere.

@@ -3,8 +3,10 @@
 // ("Preview frame"), and render the finished MP4 with a progress bar.
 // Variety (M8b): warns when this video looks like a recent render of another project, and
 // "Mix it up" re-picks the layouts and animation of cards left on Auto.
+// M7: the theme picker, palette editor and brand settings are in brand.js; this file adds the
+// length warning and "Show in Finder".
 
-let videoSettings = null;   // {series_label, header_style, progress_style}
+let videoSettings = null;   // {series_label, header_style, progress_style, theme}
 let renderTimeline = null;  // {duration, sections: [{id, name, start, end, header}], missing}
 let previewTimer = null;
 let labelTimer = null;
@@ -23,6 +25,7 @@ async function showRender() {
   $("preview-image").removeAttribute("src");
   $("preview-sections").replaceChildren();
   $("render-missing").hidden = true;
+  $("length-note").hidden = true;
   $("render-result").hidden = true;
   $("preview-slider").value = 0;
   $("render-status").textContent = "";
@@ -33,6 +36,8 @@ async function showRender() {
     return;
   }
   renderVideoSettings();
+  loadThemes();   // brand.js
+  loadBrand();    // brand.js
   checkRender();
   await loadTimeline();
   loadVariety();
@@ -62,6 +67,10 @@ async function loadTimeline() {
   $("preview-slider").max = Math.max(0, t.duration - 0.05).toFixed(2);
   showMissing(t.missing.length
     ? `Not recorded yet, so left out of the video: ${t.missing.map((s) => s.name).join(", ")}.` : "");
+  // Length check (M7): YouTube Shorts and TikTok short videos must be 3:00 or less.
+  $("length-note").hidden = !t.length.text;
+  $("length-note").textContent = t.length.text;
+  $("length-note").classList.toggle("note", t.length.level === "close");
   if (!t.sections.length) {
     $("preview-status").textContent = "";
     showMissing("Record at least one section first.");
@@ -220,10 +229,11 @@ async function loadVariety() {
     status.textContent = "No renders of other projects to compare with yet.";
   }
   $("mix-btn").classList.toggle("primary", Boolean(v.match || v.similar));
-  $("mix-btn").disabled = v.auto_cards === 0;
-  $("mix-btn").title = v.auto_cards === 0
-    ? "All cards have a layout and entrance picked by you. Set some to Auto to let Mix it up change them."
-    : "Pick other layouts and animation for every card left on Auto";
+  $("mix-btn").disabled = v.auto_cards === 0 && !v.background_varies;
+  $("mix-btn").title = $("mix-btn").disabled
+    ? "All cards have a layout and entrance picked by you, and this theme keeps its background fixed. " +
+      "Set some cards to Auto to let Mix it up change them."
+    : "Pick other layouts and animation for every card left on Auto, and move the background glows";
 }
 
 async function mixItUp() {
@@ -236,11 +246,15 @@ async function mixItUp() {
   }
   const note = $("mix-result");
   note.hidden = false;
-  note.textContent = (result.changed
-    ? `Re-picked the layouts and animation of ${result.auto_cards} card${result.auto_cards === 1 ? "" : "s"} on Auto.`
-    : "Nothing else to pick: these cards each have only one layout that suits their content.") +
-    (result.theme ? ` For an even bigger change, try the “${result.theme}” theme.`
-      : " More themes arrive in a later update (M7) for an even bigger change.");
+  const parts = [];
+  if (result.changed) {
+    parts.push(`Re-picked the layouts and animation of ${result.auto_cards} card${result.auto_cards === 1 ? "" : "s"} on Auto.`);
+  } else if (result.auto_cards) {
+    parts.push("No other card layouts to pick: these cards each have only one layout that suits their content.");
+  }
+  if (result.background) parts.push("Moved the background glows.");
+  if (result.theme) parts.push(`For an even bigger change, try the “${result.theme}” theme.`);
+  note.textContent = parts.join(" ");
   showPreview(0);
   loadVariety();
 }
@@ -261,3 +275,4 @@ for (const [group, key] of [["header-style", "header_style"], ["progress-style",
 $("render-video-btn").onclick = startRender;
 $("mix-btn").onclick = mixItUp;
 $("open-video-btn").onclick = () => api("POST", projectApi("/export/open")).catch((err) => showError(err.message));
+$("reveal-video-btn").onclick = () => api("POST", projectApi("/export/reveal")).catch((err) => showError(err.message));

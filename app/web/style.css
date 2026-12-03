@@ -331,3 +331,39 @@ kbd {
 .variety-status { margin: 0 0 12px; font-size: .9rem; line-height: 1.4; }
 .variety-status.note { color: var(--accent); }
 #mix-result { margin: 10px 0 0; font-size: .85rem; }
+
+/* ---------- M7: Themes, the palette editor, brand settings ---------- */
+.theme-picker { display: flex; flex-wrap: wrap; gap: 8px; }
+.theme-chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px 5px 6px; }
+.theme-chip.on { border: 2px solid var(--accent); padding: 4px 9px 4px 5px; }
+.theme-swatches { display: inline-flex; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
+.theme-swatches i { display: block; width: 12px; height: 22px; }
+.theme-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.panel-note { font-size: .78rem; font-weight: 400; margin-left: 6px; }
+.brand-control input { flex: 1; width: auto; }
+.brand-control > span { min-width: 7.5em; }
+.brand-control .wpm-value { min-width: 5em; }
+.warning.note { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#length-note { margin-top: 10px; }
+
+.palette-dialog {
+  border: 1px solid var(--border); border-radius: 14px; padding: 0;
+  background: var(--card); color: var(--text); max-width: 760px; width: calc(100vw - 40px);
+}
+.palette-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.palette-body { display: grid; grid-template-columns: 1fr auto; gap: 24px; padding: 20px; }
+.palette-side h2 { margin: 0 0 14px; font-size: 1.1rem; }
+.palette-colors { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 12px; }
+.palette-color { display: flex; align-items: center; gap: 8px; font-size: .85rem; cursor: pointer; }
+.palette-color input[type=color] {
+  width: 34px; height: 26px; padding: 0; border: 1px solid var(--border); border-radius: 6px; background: none; cursor: pointer;
+}
+.palette-motion { margin-top: 8px; }
+.palette-motion select {
+  font: inherit; color: var(--text); background: var(--card);
+  border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px;
+}
+.palette-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.danger-text { color: var(--danger); }
+.palette-preview { display: grid; gap: 8px; align-content: start; }
+@media (max-width: 700px) { .palette-body { grid-template-columns: 1fr; } }

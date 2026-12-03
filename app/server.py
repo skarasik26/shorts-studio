@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import cards, cleanup, music, projects, render, timing, variety
+from app import brand, cards, cleanup, music, projects, render, timing, variety
 from app.drawing import icon_names
 from app.recorder import Recorder, RecorderError, audio_path, list_mics
 from app.recorder import list_takes as takes_summary
@@ -350,6 +350,7 @@ class VideoEdit(BaseModel):
     series_label: str | None = Field(default=None, max_length=200)
     header_style: Literal["numbered", "named"] | None = None
     progress_style: Literal["numbered", "plain", "none"] | None = None
+    theme: str | None = Field(default=None, max_length=64)
 
 
 @app.get("/api/projects/{project_id}/video")
@@ -425,6 +426,93 @@ def open_video(project_id: str):
     """Open the finished video in the Mac's video player (QuickTime, unless you've picked another)."""
     subprocess.run(["open", str(finished_video(project_id))], check=False)
     return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/export/reveal")
+def reveal_video(project_id: str):
+    """Show the finished video in Finder (M7)."""
+    finished_video(project_id)  # a clear "not rendered yet" first
+    try:
+        render.show_in_finder(project_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    return {"ok": True}
+
+
+# ---------- Themes and brand (M7) ----------
+
+class ThemeIn(BaseModel):
+    """One of your own palettes, from the "My brand" editor."""
+    name: str = Field(default="My brand", max_length=200)
+    colors: dict[str, str]
+    motion: Literal["calm", "drift", "lively"] = "drift"
+    vary_glows: bool = True
+    vary_motion: bool = True
+
+
+class BrandEdit(BaseModel):
+    # Each field is optional: the page sends only what changed.
+    caption_size: int | None = None
+    caption_position: int | None = None
+
+
+@app.get("/api/themes")
+def get_themes():
+    """Every theme: the ready-made ones, then yours."""
+    return {"themes": render.list_themes()}
+
+
+@app.post("/api/themes")
+def create_theme(body: ThemeIn):
+    try:
+        return render.save_custom_theme(body.name, body.colors, body.motion, body.vary_glows, body.vary_motion)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.put("/api/themes/{theme_id}")
+def update_theme(theme_id: str, body: ThemeIn):
+    try:
+        return render.save_custom_theme(body.name, body.colors, body.motion, body.vary_glows, body.vary_motion,
+                                        theme_id=theme_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+
+
+@app.delete("/api/themes/{theme_id}")
+def delete_theme(theme_id: str):
+    try:
+        render.delete_custom_theme(theme_id)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/theme-preview.jpg")
+def preview_unsaved_theme(project_id: str, body: ThemeIn, t: float = 0.0):
+    """One frame of the video in a palette that isn't saved yet (the palette editor's live preview)."""
+    try:
+        data = render.theme_data(body.name, body.colors, body.motion, body.vary_glows, body.vary_motion)
+        image = render.preview_frame(project_id, t, theme=data)
+    except projects.ProjectError as err:
+        raise user_error(err)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=88)
+    return Response(out.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/brand")
+def get_brand():
+    """The channel's brand settings: the same for every project."""
+    return brand.get_brand()
+
+
+@app.put("/api/brand")
+def save_brand(body: BrandEdit):
+    try:
+        return brand.update_brand(**body.model_dump(exclude_none=True))
+    except projects.ProjectError as err:
+        raise user_error(err)
 
 
 # ---------- Cards (M8a) ----------

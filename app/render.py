@@ -10,8 +10,11 @@ How a video is made:
 3. **Encoding**: the frames are sent straight to ffmpeg, which turns them into H.264 video and adds
    the full mix from M5 (your cleaned voice with ducked music) as AAC audio.
 
-The video's settings (series label, header style, progress bar) are stored in project.json under
-"video". Their defaults come from the project's template.
+The video's settings (series label, header style, progress bar, theme) are stored in project.json
+under "video". Their defaults come from the project's template.
+Brand settings (caption size and position, M7) are the same for every project: see app/brand.py.
+A theme may vary its background glows and their motion from video to video; each project gets its
+own pick, which "Mix it up" can change (see `video_theme`).
 
 Cards (M8a) come from each section's "visual" and the card files in app/cards/: the engine there says
 when each element appears and where it sits; the cards layer below draws it with motion.py's entrance.
@@ -23,18 +26,20 @@ Saved per project:  projects/<project>/export/<project>.mp4 and render.json (wha
 
 import json
 import math
+import random
 import re
 import subprocess
 import tempfile
 import threading
 import traceback
+import zlib
 from pathlib import Path
 
 import numpy as np
 import soundfile
 from PIL import Image, ImageChops, ImageDraw
 
-from app import cards, cleanup, motion, music, projects, timing, variety
+from app import brand, cards, cleanup, motion, music, projects, timing, variety
 from app.drawing import FONT_FILES, FONTS_DIR, faded, fit_text, font, mix, rgba, text_tile, wrap  # noqa: F401 (used by tests too)
 from app.cleanup import find_ffmpeg
 
@@ -65,7 +70,9 @@ NUMBER_SIZE, NUMBER_BASELINE = 220, 470
 TITLE_SIZE, TITLE_BASELINE = 116, 600                 # the title under "#3"
 NAME_SIZE, NAME_BASELINE, NAME_BAR_Y = 108, 420, 300  # the section name in "named" style
 HEADER_RISE = 30                                      # pixels a header slides up as it appears
-CAPTION_SIZE, CAPTION_BASELINE = 78, 1500
+# Captions: these are the defaults; the channel's brand settings can change size and height (M7).
+CAPTION_SIZE, CAPTION_BASELINE = brand.CAPTION_SIZE_DEFAULT, brand.CAPTION_POSITION_DEFAULT
+CAPTION_CLEARANCE = 32        # room between the cards and the top of the captions
 CAPTION_CENTER_X = (SAFE[0] + SAFE[2]) // 2
 CAPTION_MAX_WIDTH = SAFE[2] - SAFE[0] - 40
 
@@ -115,6 +122,8 @@ def get_video_settings(project_id: str) -> dict:
         settings["header_style"] = saved["header_style"]
     if saved.get("progress_style") in PROGRESS_STYLES:
         settings["progress_style"] = saved["progress_style"]
+    if isinstance(saved.get("theme"), str) and theme_exists(saved["theme"]):  # a deleted theme falls back to Ember
+        settings["theme"] = saved["theme"]
     return settings
 
 
@@ -128,19 +137,49 @@ def update_video_settings(project_id: str, **changes) -> dict:
             raise RenderError(f"Unknown header style: {value!r}")
         elif key == "progress_style" and value not in PROGRESS_STYLES:
             raise RenderError(f"Unknown progress bar style: {value!r}")
+        elif key == "theme":
+            if not theme_exists(value):
+                raise RenderError(f"There's no theme called {value!r}.")
+            load_theme(value)  # refuses a broken theme file now, not halfway through a render
         elif key not in ("series_label", "header_style", "progress_style"):
             raise RenderError(f"Unknown video setting: {key}")
         settings[key] = value
     project = projects.load_project(project_id)
-    project["video"] = {k: settings[k] for k in ("series_label", "header_style", "progress_style")}
+    project["video"] = {k: settings[k] for k in ("series_label", "header_style", "progress_style", "theme")}
     projects.write_json(projects.project_folder(project_id) / "project.json", project)
     return settings
 
 
 # ---------- Themes ----------
+# A theme is one JSON file: its colors, where its background glows sit, how they drift ("motion"),
+# and whether those two may change from video to video ("vary"). Ready-made themes are in
+# app/themes/; your own (M7, from the "My brand" palette editor) are in projects/_themes/.
 
 THEME_COLORS = ("background", "glow_1", "glow_2", "glow_3", "text", "muted", "accent",
                 "card_surface", "card_border", "success", "outline")
+GLOW_COLORS = ("glow_1", "glow_2", "glow_3")
+
+# How the background glows drift: how far they wander (as a share of the frame's width and height)
+# and how many seconds one slow loop takes, across and up-down. "drift" is the M6 look.
+MOTION_STYLES = {
+    "calm": {"x": 0.03, "y": 0.02, "periods": (31.0, 43.0)},
+    "drift": {"x": 0.05, "y": 0.03, "periods": (23.0, 31.0)},
+    "lively": {"x": 0.08, "y": 0.05, "periods": (13.0, 17.0)},
+}
+
+# Places the three glows can sit (x, y, size; x and y from 0 to 1 across and down the frame).
+# A theme that varies its glows gets one of these per video (or its own arrangement), with its glow
+# colors shuffled around them, so the same palette doesn't give every video the same background.
+GLOW_LAYOUTS = {
+    "corners": [(0.86, 0.22, 0.22), (0.10, 0.58, 0.22), (0.50, 0.96, 0.26)],
+    "diagonal": [(0.12, 0.14, 0.24), (0.88, 0.52, 0.22), (0.20, 0.92, 0.24)],
+    "crown": [(0.18, 0.10, 0.22), (0.86, 0.16, 0.20), (0.70, 0.88, 0.26)],
+    "low": [(0.50, 0.30, 0.18), (0.08, 0.86, 0.26), (0.92, 0.80, 0.24)],
+    "sides": [(0.04, 0.30, 0.24), (0.96, 0.60, 0.24), (0.06, 0.94, 0.22)],
+}
+# Your own palettes start with the glows where Ember has them.
+DEFAULT_GLOWS = [{"color": c, "x": x, "y": y, "size": s, "strength": st}
+                 for c, (x, y, s), st in zip(GLOW_COLORS, GLOW_LAYOUTS["corners"], (0.24, 0.22, 0.22))]
 
 
 def hex_color(value: str) -> tuple[int, int, int]:
@@ -162,17 +201,138 @@ def parse_theme(data: dict) -> dict:
             raise RenderError(f"A glow uses an unknown theme color: {glow.get('color')!r}")
         glows.append({"color": parsed[glow["color"]], "x": float(glow["x"]), "y": float(glow["y"]),
                       "size": float(glow["size"]), "strength": float(glow["strength"])})
-    return {"name": data.get("name", "Theme"), "colors": parsed, "glows": glows}
+    motion_name = data.get("motion", "drift")
+    if motion_name not in MOTION_STYLES:
+        raise RenderError(f"Unknown motion {motion_name!r} (use {', '.join(MOTION_STYLES)})")
+    vary = data.get("vary") if isinstance(data.get("vary"), dict) else {}
+    return {"name": data.get("name", "Theme"), "colors": parsed, "glows": glows,
+            "motion": motion_name, "drift": MOTION_STYLES[motion_name],
+            "vary": {"glows": vary.get("glows") is True, "motion": vary.get("motion") is True}}
+
+
+def theme_path(name: str) -> Path:
+    """Where a theme's file is: yours ("my-...") in projects/_themes/, the ready-made ones in app/themes/."""
+    if not projects.SAFE_ID.match(name or ""):
+        raise RenderError(f"Not a valid theme name: {name!r}")
+    folder = brand.custom_themes_dir() if brand.is_custom(name) else THEMES_DIR
+    return folder / f"{name}.json"
+
+
+def read_theme_file(name: str) -> dict:
+    try:
+        return json.loads(theme_path(name).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        raise RenderError(f"Couldn't read the theme {name!r}: {err}")
 
 
 def load_theme(name: str = "default") -> dict:
-    if not projects.SAFE_ID.match(name or ""):
-        raise RenderError(f"Not a valid theme name: {name!r}")
+    return parse_theme(read_theme_file(name))
+
+
+def theme_exists(name: str) -> bool:
     try:
-        data = json.loads((THEMES_DIR / f"{name}.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as err:
-        raise RenderError(f"Couldn't read the theme {name!r}: {err}")
-    return parse_theme(data)
+        return theme_path(name).exists()
+    except RenderError:
+        return False
+
+
+def describe_theme(theme_id: str, data: dict) -> dict:
+    """A theme as the Render page shows it (colors stay "#RRGGBB")."""
+    parsed = parse_theme(data)  # refuses a broken theme
+    return {"id": theme_id, "name": parsed["name"], "description": data.get("description", ""),
+            "custom": brand.is_custom(theme_id), "colors": {k: data["colors"][k].upper() for k in THEME_COLORS},
+            "motion": parsed["motion"], "vary": parsed["vary"]}
+
+
+def list_themes() -> list[dict]:
+    """Every theme you can pick: the ready-made ones (Ember first), then yours. Broken files are skipped."""
+    ready = sorted(THEMES_DIR.glob("*.json"), key=lambda p: (p.stem != "default", p.stem))
+    yours = sorted(brand.custom_themes_dir().glob(f"{brand.CUSTOM_PREFIX}*.json"))
+    found = []
+    for path in ready + yours:
+        try:
+            found.append(describe_theme(path.stem, json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, json.JSONDecodeError, projects.ProjectError, KeyError, TypeError, ValueError):
+            continue
+    return found
+
+
+def theme_data(name: str, colors: dict, motion_name: str = "drift", vary_glows: bool = True,
+               vary_motion: bool = True) -> dict:
+    """The file contents of one of your own themes (checked: every color must be there and valid)."""
+    data = {
+        "name": projects.clean_name(name, "My brand"),
+        "description": "Your own palette.",
+        "colors": {key: str(colors[key]).upper() for key in THEME_COLORS if key in colors},
+        "glows": DEFAULT_GLOWS,
+        "motion": motion_name,
+        "vary": {"glows": bool(vary_glows), "motion": bool(vary_motion)},
+    }
+    parse_theme(data)
+    return data
+
+
+def save_custom_theme(name: str, colors: dict, motion_name: str = "drift", vary_glows: bool = True,
+                      vary_motion: bool = True, theme_id: str | None = None) -> dict:
+    """Save one of your own themes to projects/_themes/. With `theme_id`, it replaces that theme;
+    without, it's a new theme named after `name`. Returns the theme as list_themes shows it."""
+    data = theme_data(name, colors, motion_name, vary_glows, vary_motion)
+    if theme_id is None:
+        slug = re.sub(r"[^a-z0-9]+", "-", data["name"].lower()).strip("-")[:40].strip("-") or "brand"
+        theme_id, n = f"{brand.CUSTOM_PREFIX}{slug}", 2
+        while theme_exists(theme_id):
+            theme_id, n = f"{brand.CUSTOM_PREFIX}{slug}-{n}", n + 1
+    elif not brand.is_custom(theme_id) or not theme_exists(theme_id):
+        raise RenderError("Only your own themes can be changed.")
+    projects.write_json(theme_path(theme_id), data)
+    return describe_theme(theme_id, data)
+
+
+def delete_custom_theme(theme_id: str) -> None:
+    """Delete one of your own themes. Projects that used it go back to Ember."""
+    if not brand.is_custom(theme_id) or not theme_exists(theme_id):
+        raise RenderError("Only your own themes can be deleted.")
+    theme_path(theme_id).unlink()
+
+
+# ---------- A theme's variation for one video ----------
+
+def background_turn(project: dict) -> int:
+    """Bumped by "Mix it up", to move the background glows of a theme that varies them."""
+    turn = (project.get("variety") or {}).get("background", 0)
+    return turn if isinstance(turn, int) and turn >= 0 else 0
+
+
+def varied_theme(theme: dict, seed: int) -> dict:
+    """The theme as one particular video uses it. If the theme varies its glows, they get one of the
+    arrangements (or the theme's own), with its glow colors shuffled around them; if it varies its
+    motion, the glows drift in one of the motion styles. The same seed always gives the same pick."""
+    pick = random.Random(seed)
+    theme = {**theme, "variation": {"glows": "own", "motion": theme["motion"]}}
+    if theme["vary"]["glows"] and theme["glows"]:
+        layout = pick.choice(["own", *GLOW_LAYOUTS])
+        shift = pick.randrange(len(theme["glows"]))
+        own = theme["glows"]
+        spots = [(g["x"], g["y"], g["size"]) for g in own] if layout == "own" else GLOW_LAYOUTS[layout]
+        theme["glows"] = [{"x": x, "y": y, "size": size, "color": own[(i + shift) % len(own)]["color"],
+                           "strength": own[(i + shift) % len(own)]["strength"]}
+                          for i, (x, y, size) in enumerate(spots)]
+        theme["variation"]["glows"] = layout
+    if theme["vary"]["motion"]:
+        name = pick.choice(list(MOTION_STYLES))
+        theme["drift"], theme["variation"]["motion"] = MOTION_STYLES[name], name
+    return theme
+
+
+def video_seed(project_id: str) -> int:
+    return zlib.crc32(f"{project_id}/{background_turn(projects.load_project(project_id))}".encode())
+
+
+def video_theme(project_id: str, theme: str | dict) -> dict:
+    """The theme for this project's video: a theme name (or an unsaved theme's file contents, for the
+    palette editor's preview), with this project's variation applied."""
+    parsed = load_theme(theme) if isinstance(theme, str) else parse_theme(theme)
+    return varied_theme(parsed, video_seed(project_id))
 
 
 def put(canvas: Image.Image, tile: Image.Image, x: float, y: float, alpha: float = 1.0) -> None:
@@ -223,16 +383,17 @@ def title_time(section: dict) -> float:
     return fallback
 
 
-def caption_groups(sections: list[dict]) -> list[dict]:
+def caption_groups(sections: list[dict], size: int = CAPTION_SIZE) -> list[dict]:
     """Split the spoken words into captions of 2-3 words: [{"words": [...], "start", "end"}, ...].
-    A caption never crosses a section or script line, and breaks after punctuation and at pauses."""
+    A caption never crosses a section or script line, and breaks after punctuation and at pauses.
+    `size` is the brand's caption size: bigger captions fit fewer words on a line."""
     groups = []
     for section in sections:
         current = []
         for word in section["words"]:
             if current:
                 last = current[-1]
-                wider = font("caption", CAPTION_SIZE).getlength(
+                wider = font("caption", size).getlength(
                     " ".join(w["word"] for w in current + [word])) > CAPTION_MAX_WIDTH * 0.9
                 if (len(current) >= MAX_GROUP_WORDS or last["line"] != word["line"] or wider
                         or last["word"].endswith(BREAK_AFTER) or word["start"] - last["end"] > GAP_BREAK):
@@ -265,13 +426,16 @@ def timed_cards(section: dict) -> list[dict]:
             for card, when in zip(found, times)]
 
 
-def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | None = None) -> dict:
+def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | None = None,
+                  brand_settings: dict | None = None) -> dict:
     """Add headers, title times, and caption groups to a list of sections.
 
     `sections` is [{"id", "name", "start", "end", "words": [{"word", "start", "end", "line"}]}],
     with every time in seconds from the start of the video. A section may also have "lines" (its
     script) and "visual" (its cards); without them it has no cards.
+    `brand_settings` is the channel's caption size and position (app/brand.py); the defaults if left out.
     """
+    brand_settings = {**brand.DEFAULTS, **(brand_settings or {})}
     sections = [dict(s) for s in sections]
     numbered = 0
     for section in sections:
@@ -284,8 +448,9 @@ def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | No
     return {
         "duration": sections[-1]["end"] if sections else 0.0,
         "sections": sections,
-        "captions": caption_groups(sections),
+        "captions": caption_groups(sections, brand_settings["caption_size"]),
         "settings": settings,
+        "brand": brand_settings,
         "missing": missing or [],
     }
 
@@ -308,7 +473,7 @@ def build_timeline(project_id: str) -> dict:
         sections.append({"id": section["id"], "name": section["name"], "lines": section["lines"],
                          "visual": section.get("visual"), "start": offset, "end": offset + length, "words": words})
         offset += length
-    return make_timeline(sections, get_video_settings(project_id), missing)
+    return make_timeline(sections, get_video_settings(project_id), missing, brand.get_brand())
 
 
 # Before a section is recorded (or timed), the section preview guesses when each word is said:
@@ -348,7 +513,7 @@ def preview_timeline(project_id: str) -> dict:
                          "visual": section.get("visual"), "start": offset, "end": offset + length,
                          "words": words, "estimated": not (timed and cleaned)})
         offset += length
-    return make_timeline(sections, get_video_settings(project_id))
+    return make_timeline(sections, get_video_settings(project_id), brand_settings=brand.get_brand())
 
 
 def find_timeline_section(timeline: dict, section_id: str) -> dict:
@@ -373,8 +538,26 @@ def section_preview_frame(project_id: str, section_id: str, t: float) -> Image.I
     """The frame `t` seconds into one section, as it will look in the video."""
     timeline = preview_timeline(project_id)
     section = find_timeline_section(timeline, section_id)
-    scene = Scene(timeline, load_theme(timeline["settings"]["theme"]))
+    scene = Scene(timeline, video_theme(project_id, timeline["settings"]["theme"]))
     return scene.frame(section["start"] + motion.clamp(t, 0, max(0.0, section["end"] - section["start"] - 1 / FPS)))
+
+
+# YouTube only treats a vertical video as a Short if it's 3 minutes or less; TikTok and Shorts both
+# favor short videos anyway. The Render page warns past the limit and gives a heads-up close to it.
+MAX_SHORT_LENGTH = 180.0
+CLOSE_TO_LIMIT = 165.0
+
+
+def length_check(duration: float) -> dict:
+    """{"level": "ok" | "close" | "too_long", "text": what the Render page says (empty when ok)}."""
+    shown = f"{int(duration // 60)}:{int(duration % 60):02d}"
+    if duration > MAX_SHORT_LENGTH:
+        return {"level": "too_long", "text": f"⚠ This video is {shown} long. YouTube Shorts and TikTok "
+                "short videos need to be 3:00 or less: trim the script or drop a section."}
+    if duration > CLOSE_TO_LIMIT:
+        return {"level": "close", "text": f"This video is {shown} long, close to the 3:00 limit for "
+                "YouTube Shorts and TikTok short videos."}
+    return {"level": "ok", "text": ""}
 
 
 def timeline_summary(timeline: dict) -> dict:
@@ -385,6 +568,7 @@ def timeline_summary(timeline: dict) -> dict:
                       "end": round(s["end"], 3), "header": s["header"]} for s in timeline["sections"]],
         "missing": timeline["missing"],
         "settings": timeline["settings"],
+        "length": length_check(timeline["duration"]),
     }
 
 
@@ -422,10 +606,12 @@ def draw_background(scene, canvas: Image.Image, t: float) -> None:
     ys = (np.arange(h) + 0.5) / w                     # measured in widths, so glows stay round
     image = np.empty((h, w, 3), np.float32)
     image[:] = scene.colors["background"]
+    drift = scene.theme.get("drift", MOTION_STYLES["drift"])  # the theme's motion style
+    across, down = drift["periods"]
     for i, glow in enumerate(scene.theme["glows"]):
-        # Each glow wanders a little in a slow loop (periods of 23 s and 31 s, so they never sync up).
-        cx = glow["x"] + 0.05 * math.sin(2 * math.pi * t / 23 + i * 2.1)
-        cy = (glow["y"] + 0.03 * math.sin(2 * math.pi * t / 31 + i * 1.3)) * H / W
+        # Each glow wanders a little in a slow loop (two different periods, so they never sync up).
+        cx = glow["x"] + drift["x"] * math.sin(2 * math.pi * t / across + i * 2.1)
+        cy = (glow["y"] + drift["y"] * math.sin(2 * math.pi * t / down + i * 1.3)) * H / W
         d2 = (xs[None, :] - cx) ** 2 + (ys[:, None] - cy) ** 2
         weight = glow["strength"] * np.exp(-d2 / (2 * glow["size"] ** 2))
         image += (np.array(glow["color"], np.float32) - image) * weight[..., None]
@@ -512,9 +698,11 @@ def draw_header(scene, canvas: Image.Image, t: float) -> None:
 
 def card_area(scene, section: dict) -> tuple[int, int, int, int]:
     """Where this section's cards may draw: under its header (whatever height that header is) and
-    above the captions. With no header, the area starts just under the progress bar."""
+    above the captions (wherever the brand settings put them). With no header, the area starts just
+    under the progress bar."""
     header, max_width = section["header"], SAFE[2] - HEADER_X
-    left, _, right, bottom = CARD_AREA
+    left, _, right, _ = CARD_AREA
+    bottom = scene.card_bottom
     if header["kind"] == "none":
         return left, CARD_TOP_NO_HEADER, right, bottom
     if header["kind"] == "numbered":
@@ -583,7 +771,7 @@ def draw_captions(scene, canvas: Image.Image, t: float) -> None:
     colors, words = scene.colors, group["words"]
     current = max([i for i, w in enumerate(words) if w["start"] <= t] or [0])
     text = " ".join(w["word"] for w in words)
-    size = CAPTION_SIZE
+    size = scene.caption_size
     while font("caption", size).getlength(text) > CAPTION_MAX_WIDTH / (1 + motion.POP_SIZE) and size > 30:
         size -= 2
     f = font("caption", size)
@@ -600,7 +788,7 @@ def draw_captions(scene, canvas: Image.Image, t: float) -> None:
                                    stroke=round(stroke * scale), stroke_fill=rgba(colors["outline"]))
         # Popped words grow around their own center, so the other words don't shift.
         left = x + width / 2 - f.getlength(word["word"]) * scale / 2
-        put(canvas, tile, left + dx, CAPTION_BASELINE + dy, alpha)
+        put(canvas, tile, left + dx, scene.caption_baseline + dy, alpha)
         x += width + space
 
 
@@ -621,6 +809,10 @@ class Scene:
         self.theme = theme
         self.colors = theme["colors"]
         self.segments = [s for s in timeline["sections"] if s["header"]["kind"] == "numbered"]
+        look = {**brand.DEFAULTS, **(timeline.get("brand") or {})}  # the channel's caption size and position
+        self.caption_size, self.caption_baseline = look["caption_size"], look["caption_position"]
+        # Cards stop this far above the captions' baseline (at the default size and position: y 1390).
+        self.card_bottom = self.caption_baseline - self.caption_size - CAPTION_CLEARANCE
         self._fitted = {}
         self._placed = {}
 
@@ -674,11 +866,13 @@ class Scene:
 
 # ---------- Preview and render ----------
 
-def preview_frame(project_id: str, t: float) -> Image.Image:
+def preview_frame(project_id: str, t: float, theme: dict | None = None) -> Image.Image:
+    """The video's frame at t seconds. `theme` (a theme file's contents) previews a palette that isn't
+    saved yet, as the palette editor does; otherwise the project's own theme is used."""
     timeline = build_timeline(project_id)
     if not timeline["sections"]:
         raise RenderError("Record at least one section first.")
-    scene = Scene(timeline, load_theme(timeline["settings"]["theme"]))
+    scene = Scene(timeline, video_theme(project_id, theme or timeline["settings"]["theme"]))
     return scene.frame(motion.clamp(t, 0, max(0.0, timeline["duration"] - 1 / FPS)))
 
 
@@ -688,6 +882,14 @@ def export_folder(project_id: str) -> Path:
 
 def export_path(project_id: str) -> Path:
     return export_folder(project_id) / f"{project_id}.mp4"
+
+
+def show_in_finder(project_id: str) -> None:
+    """Open a Finder window with the finished video selected, ready to drag into TikTok or YouTube."""
+    path = export_path(project_id)
+    if not path.exists():
+        raise RenderError("This video hasn't been rendered yet.")
+    subprocess.run(["open", "-R", str(path)], check=False)
 
 
 def encode_command(audio: Path, duration: float, out: Path) -> list[str]:
@@ -712,7 +914,8 @@ def render_video(project_id: str, on_progress=lambda stage, done, total: None) -
     timeline = build_timeline(project_id)
     if not timeline["sections"]:
         raise RenderError("Record at least one section first.")
-    scene = Scene(timeline, load_theme(timeline["settings"]["theme"]))
+    theme = video_theme(project_id, timeline["settings"]["theme"])
+    scene = Scene(timeline, theme)
     music.ensure_mix(project_id)
     audio = music.mix_audio_path(project_id)
     info = soundfile.info(str(audio))
@@ -755,7 +958,10 @@ def render_video(project_id: str, on_progress=lambda stage, done, total: None) -
         "sections": [s["name"] for s in timeline["sections"]],
         "missing": [s["name"] for s in timeline["missing"]],
         "settings": timeline["settings"],
+        "brand": timeline["brand"],
+        "background": theme["variation"],
         "look": look,
+        "length": length_check(duration),
         "rendered": projects.now(),
     }
     projects.write_json(folder / "render.json", result)

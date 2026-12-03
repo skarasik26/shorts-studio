@@ -172,7 +172,7 @@ shorts-studio/
   start.command        double-click to launch
   requirements.txt
   app/  main.py  server.py  projects.py  recorder.py  cleanup.py
-        timing.py  music.py  render.py  web/ (html, css, js)
+        timing.py  music.py  render.py  brand.py  variety.py  web/ (html, css, js)
         cards/ (one file per card type)  motion.py  themes/ (one JSON per theme)
   assets/fonts/        Poppins, Inter, JetBrains Mono, Lucide icons + their licenses
   music/               your royalty-free tracks (optional)
@@ -362,7 +362,7 @@ check captions against text we already know without you recording anything.
   "Mix it up" logs the current Auto picks as used, so "least used" moves elsewhere. If that alone
   changes nothing (a tie), it turns the tie-breaker, saved as `"variety": {"turn": n}` in project.json.
   It only touches cards on Auto, and it names another theme when there is one (only "Ember" until M7).
-- Status: built and tested; waiting for Sean's "Done when" check.
+- Status: done.
 
 **M7: Polish** (after M8b)
 - Build: 3–4 ready-made themes plus a **"My brand" palette** editor (pick each theme color, preview it,
@@ -374,6 +374,26 @@ check captions against text we already know without you recording anything.
   TikTok/YouTube (as a draft or private) looks right on your phone.
 - Test: a saved custom palette reloads exactly and is used for every colored element; brand settings
   apply to all projects.
+- How it turned out: four ready-made themes in `app/themes/`: Ember (the reference), Ocean (navy/cyan),
+  Grove (green/lime), Neon (violet/pink). The Render page's Look panel has a theme picker and
+  "🎨 New palette": a color picker for each of the 11 theme colors with a live preview of your own video
+  at the chosen moment; "Save theme" writes `projects/_themes/my-<name>.json` (your themes always start
+  with "my-", so they can't clash with the ready-made ones) and uses it for the project. Your themes can be
+  edited or deleted; projects using a deleted theme go back to Ember. The theme is stored per project in
+  `"video": {"theme": ...}`.
+  Variation: a theme file can say `"vary": {"glows": true, "motion": true}` (all four ready-made ones do,
+  and the palette editor has a checkbox for each). Then each project gets its own pick of where the three
+  glows sit (the theme's own spots or one of 5 arrangements, with its glow colors shuffled around them) and
+  how they drift (calm / drift / lively). The pick comes from the project's id, so it stays the same
+  between renders; "Mix it up" moves it (saved as `"variety": {"background": n}`) and now suggests the
+  theme used least in your recent renders.
+  Brand settings (`app/brand.py`, saved in `projects/_app_state.json` under `"brand"`): caption size
+  60-100 px (default 78) and caption height (baseline y 1300-1540, default 1500), on the Render page's
+  "Brand" panel, for every project. Cards stop 32 px above the captions, so raising them gives the cards
+  less room; the defaults leave the M6/M8 layout exactly as it was. Captions stay in the safe zone at
+  every setting. "Show in Finder" opens Finder with the MP4 selected. The length check warns past 3:00
+  (YouTube's limit for Shorts) and gives a softer note past 2:45. No new dependencies.
+- Status: done.
 
 **M9 (after v1): Images and screen clips**
 - Build: attach an image or a short screen-recording clip to any section, shown in the card area

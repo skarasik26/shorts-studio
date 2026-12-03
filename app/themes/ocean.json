@@ -1,0 +1,24 @@
+{
+  "name": "Ocean",
+  "description": "Deep navy with teal and indigo glows and a bright cyan accent.",
+  "colors": {
+    "background": "#0F1620",
+    "glow_1": "#1F6F8B",
+    "glow_2": "#2D3F8F",
+    "glow_3": "#1E5A5A",
+    "text": "#EEF4F7",
+    "muted": "#7F8E99",
+    "accent": "#4CC9E0",
+    "card_surface": "#1A2330",
+    "card_border": "#2C3A4A",
+    "success": "#5DD39E",
+    "outline": "#070B10"
+  },
+  "glows": [
+    {"color": "glow_1", "x": 0.12, "y": 0.14, "size": 0.24, "strength": 0.26},
+    {"color": "glow_2", "x": 0.88, "y": 0.52, "size": 0.22, "strength": 0.24},
+    {"color": "glow_3", "x": 0.20, "y": 0.92, "size": 0.24, "strength": 0.22}
+  ],
+  "motion": "calm",
+  "vary": {"glows": true, "motion": true}
+}

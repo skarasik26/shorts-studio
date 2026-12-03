@@ -1,0 +1,24 @@
+{
+  "name": "Neon",
+  "description": "Near-black violet with magenta and electric blue glows and a hot pink accent.",
+  "colors": {
+    "background": "#14111C",
+    "glow_1": "#8E2E78",
+    "glow_2": "#3B3FB0",
+    "glow_3": "#5A2E8F",
+    "text": "#F5F0FA",
+    "muted": "#8C8599",
+    "accent": "#FF5FA8",
+    "card_surface": "#201B2B",
+    "card_border": "#352E45",
+    "success": "#4FD1A1",
+    "outline": "#09070D"
+  },
+  "glows": [
+    {"color": "glow_1", "x": 0.04, "y": 0.30, "size": 0.24, "strength": 0.24},
+    {"color": "glow_2", "x": 0.96, "y": 0.60, "size": 0.24, "strength": 0.24},
+    {"color": "glow_3", "x": 0.06, "y": 0.94, "size": 0.22, "strength": 0.22}
+  ],
+  "motion": "lively",
+  "vary": {"glows": true, "motion": true}
+}

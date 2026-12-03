@@ -207,6 +207,31 @@
           <p class="muted hint render-hint">Sections called Hook, Intro or Outro have no header.
             With "#1 + title", sections are numbered in order; name one "#3 Coding" to pick its number yourself.
             The title appears when you say its words.</p>
+          <p class="field-label">Theme</p>
+          <div id="theme-picker" class="theme-picker"></div>
+          <div class="theme-actions">
+            <button id="new-palette-btn" title="Make a theme from your own brand colors">🎨 New palette</button>
+            <button id="edit-palette-btn" title="Change the colors of this theme" hidden>✏️ Edit palette</button>
+          </div>
+          <p class="muted hint render-hint">Each theme moves its background glows (and how they drift) a little
+            differently in every project, so videos in one palette don't all look the same.</p>
+        </div>
+
+        <div class="panel">
+          <h2>Brand <small class="muted panel-note">same for every video</small></h2>
+          <label class="speed-control brand-control" title="How big the word-by-word captions are, in every project">
+            <span>Caption size</span>
+            <input id="caption-size" type="range" min="60" max="100" step="2" value="78">
+            <output id="caption-size-value" class="wpm-value"></output>
+          </label>
+          <label class="speed-control brand-control" title="How high the captions sit on the screen, in every project">
+            <span>Caption height</span>
+            <input id="caption-position" type="range" min="1300" max="1540" step="10" value="1500">
+            <output id="caption-position-value" class="wpm-value"></output>
+          </label>
+          <button id="brand-reset-btn" class="ghost">Reset to default</button>
+          <p class="muted hint render-hint">Set these once for your channel: every project uses them, including ones
+            you've already made. Cards make room if you raise the captions.</p>
         </div>
 
         <div class="panel">
@@ -225,15 +250,58 @@
           <div id="render-progress" class="render-progress" hidden><div id="render-progress-fill" class="render-progress-fill"></div></div>
           <p id="render-status" class="muted render-status"></p>
           <p id="render-missing" class="warning" hidden></p>
+          <p id="length-note" class="warning" hidden></p>
           <div id="render-result" class="render-result" hidden>
             <video id="render-player" controls preload="metadata"></video>
-            <button id="open-video-btn" title="Open the MP4 in QuickTime Player">Open in QuickTime</button>
+            <div class="theme-actions">
+              <button id="open-video-btn" title="Open the MP4 in QuickTime Player">Open in QuickTime</button>
+              <button id="reveal-video-btn" title="Open a Finder window with the MP4 selected, ready to upload">Show in Finder</button>
+            </div>
             <code id="render-file" class="music-folder"></code>
           </div>
         </div>
       </div>
     </div>
   </section>
+
+  <!-- "My brand" palette editor (M7): pick each theme color, see it on your video, save it as a theme -->
+  <dialog id="palette-dialog" class="palette-dialog">
+    <form class="palette-body" onsubmit="return false">
+      <div class="palette-side">
+        <h2 id="palette-title">New palette</h2>
+        <label class="field">
+          <span>Name</span>
+          <input id="palette-name" type="text" maxlength="60" placeholder="e.g. My brand">
+        </label>
+        <div id="palette-colors" class="palette-colors"></div>
+        <p class="field-label">Background</p>
+        <label class="check"><input id="palette-vary-glows" type="checkbox" checked>
+          <span>Move the glows around in each video</span></label>
+        <label class="check"><input id="palette-vary-motion" type="checkbox" checked>
+          <span>Change how fast they drift in each video</span></label>
+        <label class="field palette-motion">
+          <span>Drift (when it doesn't change)</span>
+          <select id="palette-motion">
+            <option value="calm">Calm: slow and small</option>
+            <option value="drift">Drift: like the reference</option>
+            <option value="lively">Lively: faster and wider</option>
+          </select>
+        </label>
+        <div class="palette-buttons">
+          <button id="palette-save-btn" type="button" class="primary">Save theme</button>
+          <button id="palette-cancel-btn" type="button">Cancel</button>
+          <button id="palette-delete-btn" type="button" class="ghost danger-text" hidden>Delete theme</button>
+        </div>
+      </div>
+      <div class="palette-preview">
+        <div class="preview-frame small">
+          <img id="palette-preview-image" alt="Your video in this palette">
+          <p id="palette-preview-status" class="preview-status"></p>
+        </div>
+        <small class="muted preview-note">The same moment as the Render page's preview, in these colors.</small>
+      </div>
+    </form>
+  </dialog>
 
   <p id="error-banner" class="error-banner" hidden></p>
 
@@ -242,5 +310,6 @@
   <script src="record.js"></script>
   <script src="music.js"></script>
   <script src="render.js"></script>
+  <script src="brand.js"></script>
 </body>
 </html>

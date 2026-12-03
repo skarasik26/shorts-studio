@@ -1,0 +1,24 @@
+{
+  "name": "Grove",
+  "description": "Deep green-black with emerald and gold glows and a fresh lime accent.",
+  "colors": {
+    "background": "#121714",
+    "glow_1": "#2F7A4F",
+    "glow_2": "#8A7A2E",
+    "glow_3": "#2E5B6B",
+    "text": "#F0F2EA",
+    "muted": "#87907F",
+    "accent": "#A7D86E",
+    "card_surface": "#1C231E",
+    "card_border": "#313B33",
+    "success": "#4FC38A",
+    "outline": "#080B09"
+  },
+  "glows": [
+    {"color": "glow_1", "x": 0.18, "y": 0.10, "size": 0.22, "strength": 0.24},
+    {"color": "glow_2", "x": 0.86, "y": 0.16, "size": 0.20, "strength": 0.20},
+    {"color": "glow_3", "x": 0.70, "y": 0.88, "size": 0.26, "strength": 0.22}
+  ],
+  "motion": "drift",
+  "vary": {"glows": true, "motion": true}
+}

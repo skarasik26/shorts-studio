@@ -18,5 +18,7 @@
     {"color": "glow_1", "x": 0.86, "y": 0.22, "size": 0.22, "strength": 0.24},
     {"color": "glow_2", "x": 0.10, "y": 0.58, "size": 0.22, "strength": 0.22},
     {"color": "glow_3", "x": 0.50, "y": 0.96, "size": 0.26, "strength": 0.22}
-  ]
+  ],
+  "motion": "drift",
+  "vary": {"glows": true, "motion": true}
 }
