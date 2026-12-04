@@ -525,6 +525,17 @@ gets a channel settings file, a checker that refuses broken or risky projects, a
     autoproduce refuses plans that break it; the Render page shows a note. Headlines build up a few words at
     a time, and card parts whose text is said word for word appear as it's said. Aim: ~15-20 card parts per
     video, 2 stacked cards in long sections.
+- Hook fix after the first video's numbers (2026-12-04: TikTok 1.4% watched to the end, average 9.3 s of
+  74 s, most viewers gone at 0:01 on a mostly empty dark first frame):
+  - **Frame 0 is fully drawn** (`render.compose_opening`): in the video's first section, the whole headline
+    and every other card part are on screen from the first frame, with no build-in, and nothing moves for
+    2 s (`HOOK_HOLD`). Only parts said word for word after 2 s (usually chips) pop in later. The hook must
+    then change by 3 s (`HOOK_CHANGE_BY`, was 2.5 s while the headline built up).
+  - **The hook shows the problem** (`render.opening_problems`): the first frame needs a headline card and
+    at least one other card (the bad prompt and its bad answer, the error, a surprising number).
+    autoproduce refuses plans without it; the Render page shows a note.
+  - **No silence before the first word**: cleanup keeps 0.02 s before a take's first word (was 0.15 s),
+    under one video frame. `CLEANUP_VERSION` 2 re-cleans older takes.
 
 **M9 (after v1): Images and screen clips**
 - Build: attach an image or a short screen-recording clip to any section, shown in the card area

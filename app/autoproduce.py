@@ -16,8 +16,10 @@ never becomes a project. It refuses a plan when:
 - a card doesn't fit its area (with every layout "Auto" might pick)
 - a cue is set (cues stay empty: parts appear as their text is said, or as each new script line starts)
 - a section has more card parts that aren't said word for word than script lines after its title
+- its first frame isn't fully drawn (render.opening_problems): the hook needs a headline and a second
+  card showing the problem, both on screen from frame 0
 - it breaks the 3-second rule (render.beat_problems): nothing new for over 3 s, the hook not changing
-  within 2.5 s, or over 6 s with only the cards' motion beats moving
+  by 3 s (after its 2-second opening hold), or over 6 s with only the cards' motion beats moving
 - the estimated length is outside the channel's target (68-78 s)
 - a fact has no source with a URL and a date checked, or a sentence names a price or year with no
   matching fact (a price or year needs two sources)
@@ -48,7 +50,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from app import cards, channel, motion, projects, render, variety
+from app import cards, channel, cleanup, motion, projects, render, variety
 from app.drawing import is_icon
 
 TOPICS_FILE = "_topics.json"
@@ -57,7 +59,7 @@ RECENT_AUTO = 10           # a new video's format + card order may not match any
 TOPIC_OVERLAP = 0.5        # topics sharing this share of their words (or more) are "too close"
 MIN_MEASURED_WORDS = 30    # below this many recorded words, the teleprompter speed is used instead
 SECTION_PAD = 0.6          # seconds a cleaned section lasts beyond its words (measured on real takes: 0.4-0.95)
-START_PAD = 0.15           # where the first word lands in a cleaned take (cleanup trims to this)
+START_PAD = cleanup.START_ROOM  # where the first word lands in a cleaned take (cleanup trims to this)
 LINE_PAUSE = 0.3           # a pause between lines (cleanup shortens longer ones to this)
 STALE_DAYS = 30            # sources checked longer ago than this get a note in the Script editor
 
@@ -169,7 +171,7 @@ def section_seconds(lines: list[str], wpm: float) -> float:
 
 
 def estimated_words(lines: list[str], start: float, wpm: float) -> list[dict]:
-    """Made-up word times shaped like a real cleaned take: first word ~0.15 s in, short line pauses."""
+    """Made-up word times shaped like a real cleaned take: first word right at the start, short line pauses."""
     step, t, words = 60 / wpm, start + START_PAD, []
     for i, line in enumerate(lines):
         for word in line.split():
@@ -282,6 +284,8 @@ def check_fit(sections: list[dict], settings: dict, wpm: float, problems: list[s
             continue
         # Lines after the title. With a "#N" header, the lines that start once its title is shown (the
         # line where you say the title doesn't count); otherwise every line (see cards.element_times).
+        # The video's first section is drawn whole from frame 0 (render.compose_opening): its parts
+        # don't wait for lines, so they need none.
         starts = [w["start"] - cards.CUE_LEAD for i, w in enumerate(placed["words"])
                   if i == 0 or placed["words"][i - 1]["line"] != w["line"]]
         usable = len(starts)
@@ -292,7 +296,7 @@ def check_fit(sections: list[dict], settings: dict, wpm: float, problems: list[s
         drawn = cards.section_cards(placed)
         spoken = len(cards.spoken_anchors(drawn, section["lines"]))
         parts = sum(len(cards.card_elements(c)) for c in drawn) - spoken
-        if parts > usable:
+        if parts > usable and not placed["opening"]:
             problems.append(f"Section {section['name']!r}: its cards have {parts} parts that aren't said word for "
                             f"word but only {usable} script line(s) after the title. Give each part its own line "
                             "(or trim the card).")

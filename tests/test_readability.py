@@ -5,8 +5,10 @@
   shrunk below that. Cards are drawn bigger than their written size and centered between header and captions.
 - Text on an accent-colored chat bubble (or any accent/success fill) is readable in every theme.
 - The 3-second rule: something on screen changes at least every 3 s (a section, header, card part, or a
-  motion beat: the cards' slow push-in), the hook changes again within 2.5 s, motion alone never carries
-  more than 6 s, and autoproduce refuses a plan that breaks it.
+  motion beat: the cards' slow push-in), the hook changes by 3 s (after its 2-second opening hold; it was
+  "within 2.5 s" while the headline built up), motion alone never carries more than 6 s, and autoproduce
+  refuses a plan that breaks it.
+- The opening frame (2026-12-04): the hook's whole headline and its problem card are on screen at frame 0.
 - Card parts whose text is said out loud (headline phrases, bullets, ...) appear as they're said.
 """
 
@@ -86,17 +88,20 @@ def test_text_on_an_accent_chat_bubble_is_readable(theme):
 # ---------- Spoken parts ----------
 
 def test_headline_builds_up_phrase_by_phrase_as_it_is_said():
+    """After the hook, a headline builds up as it's said. In the video's opening Hook it doesn't: it's
+    whole from frame 0 (see test_frame_0_shows_the_whole_headline_and_the_problem_card)."""
     content = {"text": "Stop typing: my code doesn't work", "highlight": "doesn't work", "marks": [],
                "marks_style": "circles"}
     script = "Stop typing: my code doesn't work.|If that's all you tell AI, you get a guess."
-    s = scene_of([section("Hook", [card("headline", content=content)], script=script, end=8.0)])
-    sec = s.timeline["sections"][0]
+    opening = {"id": "s-open", "name": "Hook", "start": 0.0, "end": 1.0, "lines": [], "visual": None, "words": []}
+    s = scene_of([opening, section("Outro", [card("headline", content=content)], script=script, start=1.0, end=9.0)])
+    sec = s.timeline["sections"][1]
     times = sec["cards"][0]["times"]
     assert list(times) == ["text", "text-1", "highlight"]          # "Stop typing:" / "my code" / "doesn't work"
     said = {w["word"]: w["start"] for w in sec["words"]}
     assert abs(times["text-1"] - (said["my"] - cards.CUE_LEAD)) < 1e-6
     assert abs(times["highlight"] - (said["doesn't"] - cards.CUE_LEAD)) < 1e-6
-    assert times["text"] < times["text-1"] < times["highlight"] < 2.5
+    assert times["text"] < times["text-1"] < times["highlight"] < sec["start"] + 2.5
 
 
 def test_a_bullet_said_mid_line_appears_when_it_is_said():
@@ -124,16 +129,22 @@ def test_a_headline_that_sits_still_breaks_the_rule():
     unsaid = {"text": "Debugging done right", "highlight": "", "marks": [], "marks_style": "circles"}
     timeline = make_timeline([hook(unsaid, SCRIPT)], settings("named", "plain"))
     problems = " ".join(render.beat_problems(timeline))
-    assert "No new card part for 9.9 s in 'Hook'" in problems   # push-ins alone carry it for ~10 s
-    # Without the push-ins it would sit completely still, and the hook wouldn't change by 2.5 s.
+    assert "No new card part for 10.0 s in 'Hook'" in problems   # push-ins alone carry it for 10 s
+    assert timeline["sections"][0]["beats"][0] >= render.HOOK_HOLD   # and none before the 2-second hold
+    # Without the push-ins it would sit completely still, and the hook wouldn't change by 3 s.
     timeline["sections"][0]["beats"] = []
     assert not render.hook_changes_in_time(timeline)
-    assert "hook doesn't change within its first 2.5 seconds" in " ".join(render.beat_problems(timeline))
+    assert "hook doesn't change within its first 3 seconds" in " ".join(render.beat_problems(timeline))
 
 
-def test_a_headline_built_up_as_it_is_said_keeps_the_hook_moving():
-    said = {"text": "Stop typing: my code doesn't work", "highlight": "doesn't work", "marks": [], "marks_style": "circles"}
-    timeline = make_timeline([hook(said, SCRIPT, end=7.0)], settings("named", "plain"))
+def test_a_hook_with_its_problem_card_and_a_said_chip_keeps_moving():
+    """The whole headline and the problem card are there from frame 0; the chip said after the 2-second
+    hold ("a guess, not a fix") is what changes next."""
+    said = {"text": "Stop typing: my code doesn't work", "highlight": "doesn't work", "marks": ["A guess, not a fix"],
+            "marks_style": "chips"}
+    sec = hook(said, SCRIPT, end=7.0)
+    sec["visual"]["cards"].append(card("chat", "bubbles", content=PROBLEM_CHAT))
+    timeline = make_timeline([sec], settings("named", "plain"))
     assert render.hook_changes_in_time(timeline)
     assert render.still_stretches(timeline) == []
     assert render.beat_problems(timeline) == []
@@ -182,3 +193,55 @@ def test_autoproduce_refuses_a_plan_that_breaks_the_3_second_rule():
     headline.update(text="Study smarter tonight", highlight="", marks=[])   # nothing in it is said
     problems = refusals(p)
     assert "No new card part" in problems and "'Hook'" in problems
+
+
+# ---------- The opening frame (2026-12-04: the first video lost most viewers at 0:01) ----------
+
+PROBLEM_CHAT = {"name": "AI", "messages": [{"who": "me", "text": "my code doesn't work"},
+                                           {"who": "them", "text": "Maybe a typo? Try restarting?"}]}
+HOOK_HEADLINE = {"text": "Stop typing: my code doesn't work", "highlight": "doesn't work",
+                 "marks": ["A guess, not a fix"], "marks_style": "chips"}
+HOOK_SCRIPT = "Stop typing: my code doesn't work.|If that's all you tell AI,|you'll get a guess, not a fix."
+
+
+def opening_scene(the_cards):
+    sec = {"id": "s-hook", "name": "Hook", "start": 0.0, "end": 8.0, "lines": HOOK_SCRIPT.split("|"),
+           "visual": {"cards": the_cards}, "words": words(HOOK_SCRIPT, 0.02)}
+    timeline = make_timeline([sec], settings("named", "plain"))
+    return render.Scene(timeline, render.load_theme())
+
+
+def test_frame_0_shows_the_whole_headline_and_the_problem_card():
+    s = opening_scene([card("headline", "center", content=HOOK_HEADLINE), card("chat", "bubbles", content=PROBLEM_CHAT)])
+    sec = s.timeline["sections"][0]
+    headline, chat_card = sec["cards"]
+    assert set(headline["from_start"]) == {"text", "text-1", "highlight"}   # the whole headline, not the chip
+    assert set(chat_card["from_start"]) == {"message-0", "message-1"}       # the bad prompt and the bad answer
+    assert render.opening_problems(s.timeline) == []
+    # Drawn: at frame 0 every one of those parts is fully there (no build-in), in pixels.
+    area, placed = s.placed_cards(sec)
+    frame0 = np.asarray(s.frame(0.0, skip=CARD_LAYERS))
+    for timed, pieces, top in placed:
+        for p in pieces:
+            if p.key in timed["from_start"]:
+                x, y = round(area[0] + render.CARD_MARGIN + p.x), round(area[1] + top + p.y)
+                drawn = frame0[y:y + p.image.height, x:x + p.image.width, 3]
+                assert drawn.max() == 255, p.key
+    # Nothing builds in or moves for the first 2 s (the background and captions aside).
+    assert np.array_equal(frame0, np.asarray(s.frame(render.HOOK_HOLD - 0.05, skip=CARD_LAYERS)))
+    # Then the chip, said after 2 s, still pops in when it's said.
+    assert headline["times"]["mark-0"] >= render.HOOK_HOLD
+    assert render.hook_changes_in_time(s.timeline)
+
+
+def test_a_text_only_hook_is_flagged():
+    s = opening_scene([card("headline", "center", content=HOOK_HEADLINE)])
+    problems = render.opening_problems(s.timeline)
+    assert len(problems) == 1 and "only text" in problems[0]
+    assert problems[0] in render.beat_problems(s.timeline)    # so autoproduce refuses it and the Render page shows it
+
+
+def test_a_video_that_does_not_open_on_a_hook_is_flagged():
+    sec = section("#1 Coding", [card("code")])
+    problems = render.opening_problems(make_timeline([sec], settings()))
+    assert problems and "not a hook" in problems[0]

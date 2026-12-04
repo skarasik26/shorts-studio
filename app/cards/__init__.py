@@ -447,6 +447,22 @@ def spoken_anchors(cards: list[dict], lines: list[str], cued: set = frozenset())
     return found
 
 
+def anchor_times(cards: list[dict], words: list[dict], lines: list[str], base: float) -> dict:
+    """{(card number, element key): seconds} for the parts tied to a word: by a cue (0.1 s before the word)
+    or because you say their text (the same, but never before `base`). Other parts follow the lines."""
+    script = script_words(lines)
+    anchors = {}
+    if len(script) == len(words):  # the timing belongs to this script (it always does, unless it's out of date)
+        for i, card in enumerate(cards):
+            for key, cue in card["cues"].items():
+                index = resolve_cue(cue, script)
+                if index is not None:
+                    anchors[i, key] = words[index]["start"] - CUE_LEAD
+        for element, index in spoken_anchors(cards, lines, set(anchors)).items():
+            anchors[element] = max(base, words[index]["start"] - CUE_LEAD)
+    return anchors
+
+
 def element_times(cards: list[dict], words: list[dict], lines: list[str], base: float, end: float,
                   early_lines_at_base: bool = False) -> list[dict]:
     """When each element of the section's cards starts its entrance: [{element key: seconds}, one per card].
@@ -464,16 +480,7 @@ def element_times(cards: list[dict], words: list[dict], lines: list[str], base: 
     first word comes ~0.15 s in, just before `base`, and that line should still bring the first element.
     """
     order = [(i, key) for i, card in enumerate(cards) for key, _ in card_elements(card)]
-    script = script_words(lines)
-    anchors = {}
-    if len(script) == len(words):  # the timing belongs to this script (it always does, unless it's out of date)
-        for i, card in enumerate(cards):
-            for key, cue in card["cues"].items():
-                index = resolve_cue(cue, script)
-                if index is not None:
-                    anchors[i, key] = words[index]["start"] - CUE_LEAD
-        for element, index in spoken_anchors(cards, lines, set(anchors)).items():
-            anchors[element] = max(base, words[index]["start"] - CUE_LEAD)
+    anchors = anchor_times(cards, words, lines, base)
     line_starts = sorted({w["start"] - CUE_LEAD for w, prev in zip(words, [None] + words)
                           if prev is None or prev["line"] != w["line"]})
     if early_lines_at_base:

@@ -355,10 +355,16 @@ def put(canvas: Image.Image, tile: Image.Image, x: float, y: float, alpha: float
 # ---------- The timeline ----------
 
 # The 3-second rule: viewers scroll away from a still picture, so something on screen must change at
-# least every MAX_STILL seconds, and the hook must change again within its first HOOK_CHANGE_BY seconds.
-# Captions don't count (they always move). See `beat_problems`.
+# least every MAX_STILL seconds. Captions don't count (they always move). See `beat_problems`.
 MAX_STILL = 3.0
-HOOK_CHANGE_BY = 2.5
+# The opening frame (2026-12-04, after the first video lost most viewers at 0:01 on an empty dark frame):
+# the video's first section is fully drawn from frame 0: the whole hook headline, already in, and the
+# other cards' parts (the visual of the problem). Nothing builds in or moves for HOOK_HOLD seconds; only
+# parts tied to words said after that still pop in as they're said. Something new must then come in by
+# HOOK_CHANGE_BY seconds. See `compose_opening` and `opening_problems`.
+HOOK_HOLD = 2.0
+HOOK_CHANGE_BY = 3.0
+HEADLINE_TEXT = re.compile(r"^(text(-\d+)?|highlight)$")   # a headline card's text parts (not its chips)
 # Motion beats fill the gaps between card parts, but a moving picture with nothing new gets dull too:
 # a new card part (or header, or section) must still come at least every MAX_MOTION_ONLY seconds.
 MAX_MOTION_ONLY = 6.0
@@ -427,7 +433,9 @@ def timed_cards(section: dict) -> list[dict]:
     found = cards.section_cards(section)
     if not found:
         return []
-    if section["header"]["kind"] == "none":
+    if section.get("opening"):
+        base = section["start"]
+    elif section["header"]["kind"] == "none":
         base = section["start"] + motion.BEAT
     else:
         base = section["title_at"] + cards.FALLBACK_DELAY
@@ -435,8 +443,27 @@ def timed_cards(section: dict) -> list[dict]:
     # card may appear: it still counts as that card's first line (M10).
     times = cards.element_times(found, section["words"], section.get("lines", []), base, section["end"],
                                 early_lines_at_base=section["header"]["kind"] != "numbered")
-    return [{"card": card, "style": cards.used_entrance(card), "times": when, "index": card["index"]}
-            for card, when in zip(found, times)]
+    timed = [{"card": card, "style": cards.used_entrance(card), "times": when, "index": card["index"]}
+             for card, when in zip(found, times)]
+    if section.get("opening"):
+        compose_opening(section, found, timed)
+    return timed
+
+
+def compose_opening(section: dict, found: list[dict], timed: list[dict]) -> None:
+    """Make the video's first frame fully drawn. Every card part is on screen from the very first frame
+    ("from_start": no entrance), except parts tied to a word you say after HOOK_HOLD seconds, which still
+    pop in as you say it. A headline's text is always whole from the start, even words you say later."""
+    hold = section["start"] + HOOK_HOLD
+    anchored = cards.anchor_times(found, section["words"], section.get("lines", []), section["start"])
+    for i, item in enumerate(timed):
+        headline = item["card"]["type"] == "headline"
+        item["from_start"] = []
+        for key, t in item["times"].items():
+            said_later = (i, key) in anchored and t >= hold
+            if not said_later or (headline and HEADLINE_TEXT.match(key)):
+                item["from_start"].append(key)
+                item["times"][key] = section["start"]
 
 
 def section_changes(section: dict) -> list[dict]:
@@ -467,6 +494,8 @@ def motion_beats(section: dict) -> list[float]:
         if b - a > MAX_STILL:
             n = math.ceil((b - a) / motion.BEAT_EVERY) - 1
             beats += [a + (b - a) * k / (n + 1) for k in range(1, n + 1)]
+    if section.get("opening"):  # the opening frame holds still: no push-in before HOOK_HOLD
+        beats = sorted({max(b, section["start"] + HOOK_HOLD) for b in beats})
     return beats
 
 
@@ -482,12 +511,18 @@ def make_timeline(sections: list[dict], settings: dict, missing: list[dict] | No
     brand_settings = {**brand.DEFAULTS, **(brand_settings or {})}
     sections = [dict(s) for s in sections]
     numbered = 0
-    for section in sections:
+    for n, section in enumerate(sections):
         section["header"] = section_header(section["name"], settings["header_style"], numbered + 1)
+        # The video's first frame is drawn whole from the start (compose_opening) when the video opens on
+        # a hook: a first section with no header (Hook, Intro), where the cards lead.
+        section["opening"] = n == 0 and section["header"]["kind"] == "none"
         if section["header"]["kind"] == "numbered":
             numbered += 1
-        section["title_at"] = (title_time(section) if section["header"]["kind"] == "numbered"
-                               else section["start"] + motion.BEAT)
+        if section["opening"]:
+            section["title_at"] = section["start"]
+        else:
+            section["title_at"] = (title_time(section) if section["header"]["kind"] == "numbered"
+                                   else section["start"] + motion.BEAT)
         section["cards"] = timed_cards(section)
         section["beats"] = motion_beats(section)
     return {
@@ -646,22 +681,43 @@ def still_stretches(timeline: dict, limit: float = MAX_STILL, motion_counts: boo
 
 
 def hook_changes_in_time(timeline: dict, by: float = HOOK_CHANGE_BY) -> bool:
-    """Whether the first section shows something new again by `by` seconds into the video, after the first
-    thing appears (e.g. the hook's headline building up phrase by phrase)."""
+    """Whether something new comes in (a card part, a push-in, the next section) by `by` seconds into the
+    video, after the opening frame has held still for HOOK_HOLD seconds."""
     if not timeline["sections"]:
         return True
+    start = timeline["sections"][0]["start"]
+    later = [c["t"] for c in visual_changes(timeline) if c["t"] > start + 1e-6]
+    if not later:
+        return timeline["duration"] <= start + by
+    return min(later) <= start + by
+
+
+def opening_problems(timeline: dict) -> list[str]:
+    """The opening-frame rule, in plain words: the video's very first frame must already show the hook's
+    whole headline and at least one other card (a visual of the problem). Empty when it does."""
+    if not timeline["sections"]:
+        return []
     first = timeline["sections"][0]
-    times = sorted({round(c["t"], 3) for c in visual_changes(timeline)
-                    if c["section"] == first["name"] and c["t"] > first["start"]})
-    return len(times) >= 2 and times[1] <= first["start"] + by
+    if not first.get("opening"):
+        return [f"The video opens on {first['name']!r}, not a hook: start it with a section called Hook, so its "
+                "first frame shows the hook headline and the problem."]
+    shown = [c for c in first.get("cards", []) if c.get("from_start")]
+    problems = []
+    if not any(c["card"]["type"] == "headline" for c in shown):
+        problems.append("The hook's first frame has no headline: give the Hook a headline card, "
+                        "so the hook phrase is on screen from frame 0.")
+    if not any(c["card"]["type"] != "headline" for c in shown):
+        problems.append("The hook's first frame is only text: add a second card to the Hook that shows "
+                        "the problem (e.g. a chat with the bad prompt and its bad answer) or a surprising claim.")
+    return problems
 
 
 def beat_problems(timeline: dict) -> list[str]:
     """The 3-second rule, in plain words: an empty list when the video keeps moving."""
-    problems = []
+    problems = opening_problems(timeline)
     if not hook_changes_in_time(timeline):
-        problems.append(f"The hook doesn't change within its first {HOOK_CHANGE_BY:g} seconds: split its headline "
-                        "into short phrases, or start a second card part on a word said early.")
+        problems.append(f"The hook doesn't change within its first {HOOK_CHANGE_BY:g} seconds: after its "
+                        f"{HOOK_HOLD:g}-second opening hold, add a card part said by then (e.g. a chip).")
     for still in still_stretches(timeline):
         problems.append(f"Nothing new appears for {still['seconds']:.1f} s in {still['section']!r} "
                         f"({still['start']:.1f}-{still['end']:.1f} s into the video): add a card part on a line "
@@ -791,14 +847,15 @@ def draw_header(scene, canvas: Image.Image, t: float) -> None:
     leaving = motion.disappear(t, section["end"])
     max_width = SAFE[2] - HEADER_X
 
+    opening = section.get("opening")  # the first frame is drawn whole: no slide-in
     if header["kind"] == "numbered":
-        p = motion.appear(t, section["start"] + motion.BEAT)
+        p = 1.0 if opening else motion.appear(t, section["start"] + motion.BEAT)
         tile, (dx, dy) = text_tile(f"#{header['number']}", "number", NUMBER_SIZE, rgba(colors["accent"]))
         put(canvas, tile, HEADER_X + dx, NUMBER_BASELINE + dy + HEADER_RISE * (1 - p), p * leaving)
-        title_p, baseline, (lines, size) = (motion.appear(t, section["title_at"]), TITLE_BASELINE,
+        title_p, baseline, (lines, size) = (1.0 if opening else motion.appear(t, section["title_at"]), TITLE_BASELINE,
                                             scene.fitted(header["title"], TITLE_SIZE, max_width))
     else:
-        title_p = motion.appear(t, section["start"] + motion.BEAT)
+        title_p = 1.0 if opening else motion.appear(t, section["start"] + motion.BEAT)
         bar = Image.new("RGBA", (80, 12), (0, 0, 0, 0))
         ImageDraw.Draw(bar).rounded_rectangle((0, 0, 79, 11), radius=6, fill=rgba(colors["accent"]))
         put(canvas, bar, HEADER_X + 4, NAME_BAR_Y + HEADER_RISE * (1 - title_p), title_p * leaving)
@@ -856,13 +913,15 @@ def draw_cards(scene, canvas: Image.Image, t: float) -> None:
     area, placed = scene.placed_cards(section)
     layer = None
     for timed, pieces, top in placed:
+        already_in = timed.get("from_start", ())   # the opening frame: these parts are there from frame 0
         for p in pieces:
             style = motion.frame_style(timed["style"]) if p.frame else timed["style"]
-            look = motion.entrance_look(style, t, timed["times"][p.key])
+            look = (motion.entrance_look(style, t, timed["times"][p.key]) if p.key not in already_in
+                    else motion.entrance_look(style, 1.0, 0.0))   # long finished: fully in
             if look["alpha"] <= 0:
                 continue
             image, x, y = p.image, CARD_MARGIN + p.x, top + p.y + look["rise"]
-            if p.animate is not None:  # a number counting up, a bar filling, ...
+            if p.animate is not None and p.key not in already_in:  # a number counting up, a bar filling, ...
                 image = p.image_at(motion.fill(t, timed["times"][p.key]))
             if look["reveal"] < 1:
                 image = revealed(image, look["reveal"], look["soft"])

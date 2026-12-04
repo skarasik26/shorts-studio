@@ -37,6 +37,18 @@
             ],
             "marks_style": "chips"
           }
+        },
+        {
+          "type": "bullets",
+          "content": {
+            "heading": "The night before",
+            "bullets": [
+              "Reread chapter 4",
+              "Reread it again",
+              "Blank on the test"
+            ],
+            "icons": []
+          }
         }
       ]
     },

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from app import autoproduce, cards, projects, render, variety
+from app import autoproduce, cards, cleanup, projects, render, variety
 from app.autoproduce import PlanError
 from app.server import BackgroundServer
 
@@ -59,7 +59,8 @@ def test_the_example_plan_builds_a_ready_to_record_project():
     project = projects.load_project(made[0]["id"])
     assert [s["name"] for s in project["sections"]] == ["Hook", "Problem", "How it works", "Example", "Outro"]
     found = [c for s in project["sections"] for c in s["visual"]["cards"]]
-    assert [c["type"] for c in found] == ["headline", "bullets", "icongrid", "chat", "quiz", "cta"]
+    # The Hook has 2 cards: its headline and the problem (frame 0 must show both: render.opening_problems).
+    assert [c["type"] for c in found] == ["headline", "bullets", "bullets", "icongrid", "chat", "quiz", "cta"]
     assert all(c["cues"] == {} and c["layout"] == "auto" and c["entrance"] == "auto" for c in found)
 
     video = render.get_video_settings(project["id"])
@@ -77,7 +78,7 @@ def test_the_example_plan_builds_a_ready_to_record_project():
     assert len(stills) == 6 and all(p.exists() for p in stills) and stills[-1].name == "all.png"
 
     entry = autoproduce.read_topics()[-1]
-    assert entry["project"] == project["id"] and entry["cards"] == ["headline", "bullets", "icongrid", "chat", "quiz", "cta"]
+    assert entry["project"] == project["id"] and entry["cards"] == ["headline", "bullets", "bullets", "icongrid", "chat", "quiz", "cta"]
     assert entry["format"] == "explainer" and entry["theme"] == "ocean" and entry["outro_style"] == "question"
 
 
@@ -187,9 +188,11 @@ def test_two_videos_in_one_batch_with_the_same_format_and_cards_are_refused():
 
 
 def test_a_video_matching_a_recent_render_is_refused():
-    look = variety.look_of([{"id": f"s-{t}", "name": t, "lines": [], "visual": {"cards": [
-        {"type": t, "layout": "auto", "entrance": "auto", "content": cards.card_types()[t].SAMPLE, "cues": {}}]}}
-        for t in ["headline", "bullets", "icongrid", "chat", "quiz", "cta"]], "explainer", "ocean")
+    look = variety.look_of([{"id": f"s-{n}", "name": n, "lines": [], "visual": {"cards": [
+        {"type": t, "layout": "auto", "entrance": "auto", "content": cards.card_types()[t].SAMPLE, "cues": {}}
+        for t in types]}}
+        for n, types in enumerate([["headline", "bullets"], ["bullets", "icongrid"], ["chat"], ["quiz"], ["cta"]])],
+        "explainer", "ocean")   # the example plan's cards, section by section
     variety.add_entry({"kind": "render", "project": "older", "name": "Older video", "time": "2026-12-01", **look})
     assert "the recent render 'Older video'" in refusals(plan())
 
@@ -256,21 +259,29 @@ def test_context_lists_what_claude_needs():
 # ---------- Cards pop in on their lines in a real take ----------
 
 def test_card_parts_follow_every_line_when_the_first_word_comes_early():
-    """In a real cleaned take the first word comes ~0.15 s in, before a Hook card may appear (0.12 s
-    plus the 0.1 s lead). The first line still brings the first part, so 3 parts land on 3 lines."""
+    """In a real cleaned take the first word comes right at the start (cleanup.START_ROOM, 0.02 s in), before
+    a card may appear in a section without a "#N" title. The first line still brings the first part, so 3
+    parts land on 3 lines. (In the video's opening Hook all 3 are on screen from frame 0 instead.)"""
     lines = ["Here is the hook.", "First point here.", "Second point here."]
     words = autoproduce.estimated_words(lines, 0.0, 150)
-    assert words[0]["start"] == pytest.approx(0.15)
+    assert words[0]["start"] == pytest.approx(cleanup.START_ROOM)
     bullets = {"type": "bullets", "layout": "dots", "entrance": "auto", "cues": {},
                "content": {"heading": "", "bullets": ["A", "B", "C"], "icons": []}}
-    for name in ("Hook", "Problem"):  # no header, and a section name
-        sec = {"id": "s-1", "name": name, "start": 0.0, "end": 6.0, "lines": lines,
+    video = {"series_label": "", "header_style": "named", "progress_style": "plain", "theme": "default"}
+    # After the opening Hook (a short one, with no cards), starting 1 s into the video.
+    words = autoproduce.estimated_words(lines, 1.0, 150)
+    opening = {"id": "s-0", "name": "Hook", "start": 0.0, "end": 1.0, "lines": [], "visual": None, "words": []}
+    for name in ("Outro", "Problem"):  # no header, and a section name
+        sec = {"id": "s-1", "name": name, "start": 1.0, "end": 7.0, "lines": lines,
                "visual": {"cards": [bullets]}, "words": words}
-        timeline = render.make_timeline([sec], {"series_label": "", "header_style": "named",
-                                                "progress_style": "plain", "theme": "default"})
-        placed = timeline["sections"][0]
+        placed = render.make_timeline([opening, sec], video)["sections"][1]
         times = placed["cards"][0]["times"]
-        base = placed["title_at"] + (cards.FALLBACK_DELAY if name != "Hook" else 0)
+        base = placed["title_at"] + (cards.FALLBACK_DELAY if name != "Outro" else 0)
         line_starts = [w["start"] - cards.CUE_LEAD for i, w in enumerate(words) if i == 0 or words[i - 1]["line"] != w["line"]]
         expected = [max(line_starts[0], base)] + line_starts[1:]
         assert [times[f"bullet-{i}"] for i in range(3)] == pytest.approx(expected), name
+    # In the video's opening Hook, none of them waits for a line: all 3 are there from frame 0.
+    hook = {"id": "s-1", "name": "Hook", "start": 0.0, "end": 6.0, "lines": lines, "visual": {"cards": [bullets]},
+            "words": autoproduce.estimated_words(lines, 0.0, 150)}
+    times = render.make_timeline([hook], video)["sections"][0]["cards"][0]["times"]
+    assert set(times.values()) == {0.0}

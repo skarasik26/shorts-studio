@@ -13,8 +13,8 @@ The steps, in order:
      deesser    softens harsh "s" sounds
      acompressor  gently tames the loudest words
 3. Tidy the silence (done here in Python, with numpy):
-     - trims the silence before your first word and after your last word
-       (leaving a short breath of room on each side so no word is clipped),
+     - trims the silence before your first word (so the video's first word starts on its first frame)
+       and after your last word (leaving a short breath of room there, as word endings fade slowly),
      - if "Shorten long pauses" is on: any pause longer than 0.7 s inside the take is cut to 0.3 s.
        This removes dead air from pausing the teleprompter or stumbling.
    (ffmpeg has a `silenceremove` filter for this, but on this ffmpeg version it kept the wrong
@@ -43,7 +43,7 @@ import soundfile
 from app import projects
 from app.recorder import audio_path, read_take_info, section_file
 
-CLEANUP_VERSION = 1      # raise this when the steps change, so older cleaned files get redone
+CLEANUP_VERSION = 2      # 2: no lead-in before the first word (2026-12-04); raise this when the steps change, so older cleaned files get redone
 
 TARGET_LUFS = -14.0      # final loudness
 LEVEL_LUFS = -20.0       # loudness going into the filters (step 1)
@@ -71,7 +71,9 @@ def filter_chain(noise_db: float) -> str:
 # Silence tidying (step 3). Seconds.
 LONG_PAUSE = 0.7         # pauses longer than this are shortened...
 KEPT_PAUSE = 0.3         # ...down to this
-START_ROOM = 0.15        # silence kept before the first word
+START_ROOM = 0.02        # silence kept before the first word: less than one video frame, so it starts at 0.0 s
+# (The denoiser leaves the first ~0.02 s of a word after silence very quiet, so the word is found that much
+# late. START_ROOM 0.02 puts the cut right where you started speaking. Going lower would cut into the word.)
 END_ROOM = 0.3           # silence kept after the last word (word endings fade out slowly)
 FRAME = 0.01             # we judge "sound or silence" in 10 ms slices
 MIN_SOUND = 0.06         # a blip shorter than this inside silence (a click, a tap) counts as silence

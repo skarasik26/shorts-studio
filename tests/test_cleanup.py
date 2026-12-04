@@ -147,8 +147,17 @@ def test_a_long_pause_is_shortened_and_a_short_one_is_kept(tmp_path):
     assert gaps[0] == pytest.approx(0.3, abs=0.06)  # the 2 s pause, cut to about 0.3 s
     assert gaps[1] == pytest.approx(0.5, abs=0.06)  # the 0.5 s pause, left alone
     assert info["pauses_shortened"] == 1
+    # Cleanup finds the voice's edges in the *filtered* audio, and the denoiser (afftdn, which works on
+    # overlapping slices of sound) blurs those edges: each stretch of voice comes out 0.02 s quieter at its
+    # start and with 0.05 s of fading tail at its end (measured 2026-12-04; the sound itself isn't moved:
+    # under 4 ms of delay). So every voice stretch measures EDGE_BLUR longer than it was recorded. That adds
+    # EDGE_BLUR once from the take's two ends, and once more per shortened pause (it's cut from a pause that
+    # measures EDGE_BLUR shorter, so EDGE_BLUR more of the take is kept).
+    EDGE_BLUR = 0.05 - 0.02
     expected = 3 * 1.5 + cleanup.KEPT_PAUSE + 0.5 + cleanup.START_ROOM + cleanup.END_ROOM
-    assert info["cleaned_ms"] / 1000 == pytest.approx(expected, abs=0.06)
+    expected += EDGE_BLUR * (1 + info["pauses_shortened"])
+    # Each edge is found to the nearest 10 ms slice (cleanup.FRAME), so allow one slice either way.
+    assert info["cleaned_ms"] / 1000 == pytest.approx(expected, abs=cleanup.FRAME + 1e-9)
 
 
 def test_with_the_setting_off_only_the_ends_are_trimmed(tmp_path):

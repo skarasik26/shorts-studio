@@ -166,14 +166,24 @@ def gaps(times: dict) -> list[float]:
     return [b - a for a, b in zip(ordered, ordered[1:])]
 
 
+def after_a_hook(sec):
+    """The section with a short, card-less Hook before it. The video's opening Hook is drawn whole from
+    frame 0 (render.compose_opening), so ordinary card timing is tested in a section that comes later."""
+    hook = {"id": "s-open", "name": "Hook", "start": 0.0, "end": sec["start"], "lines": [], "visual": None, "words": []}
+    return [hook, sec]
+
+
 def test_fallback_timing_never_pops_closer_than_025_s():
     crowded = card("bullets", content={"heading": "Lots", "bullets": [f"Point {i}" for i in range(6)],
                                        "icons": [{"icon": "play", "label": str(i)} for i in range(4)]})
     for script in [SCRIPT, "Short.", ""]:
-        sec = section("Hook", [crowded], script=script, end=2.0)
-        times = make_timeline([sec], settings())["sections"][0]["cards"][0]["times"]
+        sec = section("Outro", [crowded], script=script, start=1.0, end=3.0)   # no header, like a Hook
+        times = make_timeline(after_a_hook(sec), settings())["sections"][1]["cards"][0]["times"]
         assert len(times) == 11
         assert min(gaps(times)) >= cards.MIN_GAP - 1e-9, script
+    # In the video's opening Hook they don't pop in at all: they're all there from frame 0.
+    opening = make_timeline([section("Hook", [crowded], script="Short.", end=2.0)], settings())["sections"][0]
+    assert set(opening["cards"][0]["times"].values()) == {0.0}
     # Cues on neighboring words (0.32 s apart in this made-up timing) plus un-cued parts in between.
     cued = card("code", cues={"line-0": {"line": 1, "word": 0, "text": "Paste"},
                               "line-3": {"line": 1, "word": 1, "text": "in"}})
@@ -183,9 +193,9 @@ def test_fallback_timing_never_pops_closer_than_025_s():
 
 def test_without_cues_elements_follow_the_script_lines():
     script = "Here is the hook.|First point here.|Second point here.|Third point here."
-    sec = section("Hook", [card("bullets", "dots", content={"heading": "", "bullets": ["A", "B", "C"], "icons": []})],
-                  script=script)
-    times = make_timeline([sec], settings())["sections"][0]["cards"][0]["times"]
+    sec = section("Outro", [card("bullets", "dots", content={"heading": "", "bullets": ["A", "B", "C"], "icons": []})],
+                  script=script, start=1.0, end=10.0)   # no header, after the video's opening Hook
+    times = make_timeline(after_a_hook(sec), settings())["sections"][1]["cards"][0]["times"]
     line_starts = [w["start"] for i, w in enumerate(sec["words"]) if i == 0 or sec["words"][i - 1]["line"] != w["line"]]
     assert [times[f"bullet-{i}"] for i in range(3)] == pytest.approx([t - cards.CUE_LEAD for t in line_starts[:3]])
 
