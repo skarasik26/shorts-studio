@@ -467,3 +467,12 @@ def test_auto_picks_are_never_saved():
     saved = projects.save_project(p["id"], p["name"], [{"id": None, "name": "S", "lines": [], "visual": {"cards": [c]}}])
     stored = saved["sections"][0]["visual"]["cards"][0]
     assert "auto_layout" not in stored and "auto_entrance" not in stored
+
+
+def test_a_headline_whose_lone_last_phrase_word_comes_before_the_highlight():
+    """'5 fixes for a bad prompt' with 'bad prompt' highlighted: the lone 'a' joins the phrase before it
+    (this used to crash, because the list was shortened before the phrase before it was looked up)."""
+    content = {"text": "5 fixes for a bad prompt", "highlight": "bad prompt", "marks": [], "marks_style": "circles"}
+    from app.cards import headline
+    assert headline.phrases(content) == [[0, 1, 2, 3]]
+    assert [key for key, _ in headline.elements(content, "center")] == ["text", "highlight"]

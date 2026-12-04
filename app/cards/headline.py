@@ -76,7 +76,8 @@ def phrases(content: dict) -> list[list[int]]:
     # A lone last word reads better joined to the phrase before it ("use / Claude every / day" → "every day").
     if len(groups) > 1 and len(groups[-1]) == 1 and groups[-2][-1] + 1 == groups[-1][0] \
             and not words[groups[-2][-1]].endswith(PHRASE_END) and len(groups[-2]) < PHRASE_WORDS + 1:
-        groups[-2] += groups.pop()
+        last = groups.pop()   # take it off first: `groups[-2] += groups.pop()` would look up [-2] after the pop
+        groups[-1] += last
     return groups
 
 
