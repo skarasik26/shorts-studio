@@ -92,7 +92,7 @@ def number_size(kit, text: str, size: float, width: float) -> float:
 
 
 def label_tile(kit, text: str, width: float, size: float, color, align: str = "center"):
-    lines = [kit.shorten(l, "card", size, width) for l in kit.wrap(text, "card", size, width)[:2]]
+    lines = [kit.shorten(l, "card", size, width) for l in kit.first_lines(text, "card", size, width, 2)]
     line_h = kit.px("card", size) * 1.3
     tile = kit.canvas(width, line_h * len(lines) + kit.u(8))
     draw = ImageDraw.Draw(tile)

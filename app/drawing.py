@@ -147,7 +147,24 @@ def is_icon(name: str) -> bool:
 
 # ---------- A small toolbox handed to every card's draw function ----------
 
-MIN_TEXT = 44   # the smallest card text, in pixels on the 1080-wide video: still readable on a phone
+MIN_TEXT = 44   # the smallest card text: capital letters at least this tall, in pixels on the 1080-wide video
+# Measured on the letters themselves, not the font size: a "44 px" font draws capitals only ~32 px tall,
+# which looked small on a phone (review of 2026-12-05). In these fonts that means a ~61 px font.
+
+
+def cap_height(kind: str, size: int) -> int:
+    """How tall a capital letter is, in pixels, in this font at this size."""
+    return -font(kind, size).getbbox("H", anchor="ls")[1]
+
+
+@lru_cache(maxsize=None)
+def min_size(kind: str) -> int:
+    """The smallest font size (pixels) whose capital letters are at least MIN_TEXT tall."""
+    size = MIN_TEXT
+    while cap_height(kind, size) < MIN_TEXT:
+        size += 1
+    return size
+
 
 class Kit:
     """What a card needs to draw itself: the width it has, a size multiplier, the theme's colors,
@@ -155,8 +172,9 @@ class Kit:
 
     Sizes in card files are written for the normal size; `u(...)` scales them, so the engine can
     draw a card bigger or smaller to suit the space it has.
-    Text is never drawn smaller than MIN_TEXT pixels (readable on a phone), whatever the scale.
-    `smallest` remembers the smallest text size this kit drew, so the engine can check it.
+    Text is never drawn with capitals shorter than MIN_TEXT pixels (readable on a phone), whatever the scale.
+    `smallest` remembers the smallest font size this kit drew and `shortest_caps` its shortest capital
+    letters (both in pixels), and `cut` any text it had to cut short, so the engine can check them.
     """
 
     def __init__(self, width: int, scale: float, colors: dict):
@@ -164,13 +182,16 @@ class Kit:
         self.scale = scale
         self.colors = colors
         self.smallest = None
+        self.shortest_caps = None
+        self.cut = []   # text that had to be cut short ("…") to fit
 
     def u(self, size: float) -> int:
         return max(1, round(size * self.scale))
 
     def px(self, kind: str, size: float) -> int:
-        """The pixel size text of this kind is drawn at: scaled, and never below MIN_TEXT (icons excepted)."""
-        return self.u(size) if kind == "icon" else max(MIN_TEXT, self.u(size))
+        """The font size text of this kind is drawn at: scaled, and never so small that its capitals are
+        shorter than MIN_TEXT (icons excepted)."""
+        return self.u(size) if kind == "icon" else max(min_size(kind), self.u(size))
 
     def on(self, fill: str):
         """The color for text or an icon drawn on a fill of theme color `fill`: the theme's text color or its
@@ -188,7 +209,9 @@ class Kit:
         """The font to draw with (so it counts toward `smallest`)."""
         px = self.px(kind, size)
         if kind != "icon":
+            letters = cap_height(kind, px)
             self.smallest = px if self.smallest is None else min(self.smallest, px)
+            self.shortest_caps = letters if self.shortest_caps is None else min(self.shortest_caps, letters)
         return font(kind, px)
 
     def length(self, text: str, kind: str, size: float) -> float:
@@ -197,8 +220,19 @@ class Kit:
     def wrap(self, text: str, kind: str, size: float, max_width: float) -> list[str]:
         return wrap(text, kind, self.px(kind, size), max_width)
 
+    def first_lines(self, text: str, kind: str, size: float, max_width: float, most: int) -> list[str]:
+        """The text wrapped to max_width, at most `most` lines; anything left over is remembered in `cut`."""
+        lines = self.wrap(text, kind, size, max_width)
+        if len(lines) > most:
+            self.cut.append(text)
+        return lines[:most]
+
     def shorten(self, text: str, kind: str, size: float, max_width: float) -> str:
-        return shorten(text, kind, self.px(kind, size), max_width)
+        """The text, cut short with "…" if it's wider than max_width (and remembered in `cut`)."""
+        short = shorten(text, kind, self.px(kind, size), max_width)
+        if short != text:
+            self.cut.append(text)
+        return short
 
     def canvas(self, width: float, height: float) -> Image.Image:
         return Image.new("RGBA", (max(1, round(width)), max(1, round(height))), (0, 0, 0, 0))
@@ -227,4 +261,4 @@ class Kit:
 
     def cap_height(self, kind: str, size: float) -> int:
         """How tall a capital letter is: used to center text vertically in boxes."""
-        return -font(kind, self.px(kind, size)).getbbox("H", anchor="ls")[1]
+        return cap_height(kind, self.px(kind, size))

@@ -177,6 +177,8 @@ def fit_lines(kit, words, size, width, max_lines):
         lines = flow(kit, words, size, width)
         too_wide = any(kit.length(" ".join(w for _, w, _ in line), "title", size) > width for line in lines)
         if (len(lines) <= max_lines and not too_wide) or size <= 40:
+            if len(lines) > max_lines:
+                kit.cut.append(" ".join(w for line in lines for _, w, _ in line))
             return lines[:max_lines], size
         size *= 0.92
 

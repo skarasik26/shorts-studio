@@ -522,9 +522,9 @@ def element_times(cards: list[dict], words: list[dict], lines: list[str], base: 
 
 # ---------- Drawing: fitting a card into the space it has ----------
 
-# Cards are drawn as big as fits their space, from 1.8x their written size down. Text never goes under
-# drawing.MIN_TEXT pixels; a card that only fits with smaller text is shrunk as a last resort, and
-# autoproduce refuses it (see `fits`).
+# Cards are drawn as big as fits their space, from 1.8x their written size down. Text never has capitals
+# shorter than drawing.MIN_TEXT pixels; a card that only fits with smaller text is shrunk as a last resort,
+# the renderer tries another layout first (render.Scene), and autoproduce refuses it (see `fits`).
 SCALES = (1.8, 1.7, 1.6, 1.5, 1.4, 1.3, 1.2, 1.1, 1.0, 0.9, 0.8)
 
 
@@ -538,13 +538,15 @@ def card_scales(card: dict) -> list[float]:
     return [s for s in SCALES if s <= top] or [SCALES[-1]]
 
 
-def draw_scaled(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], bool, int | None]:
-    """Draw a card at the biggest of its scales that fits width × max_height. Returns (pieces, fitted,
-    smallest text in pixels): `fitted` is False if even the smallest size was too big (the pieces are
-    then at the smallest size)."""
+def draw_scaled(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], bool, Kit | None]:
+    """Draw a card at the biggest of its scales where it fits width × max_height with none of its text
+    cut short. Returns (pieces, fitted, the kit it was drawn with: see its `smallest`, `shortest_caps`
+    and `cut`). `fitted` is False if no size fits like that: the pieces are then at the biggest size
+    that fits the space with some text cut short ("…"), or else at the smallest size."""
     module = card_types()[card["type"]]
     layout = used_layout(card)
     keys = {key for key, _ in card_elements(card)}
+    fallback = None
     for scale in card_scales(card):
         kit = Kit(width, scale, colors)
         pieces = [p for p in module.draw(card["content"], layout, kit) if p and p.key in keys]
@@ -552,24 +554,70 @@ def draw_scaled(card: dict, width: int, max_height: int, colors: dict) -> tuple[
             return [], True, None
         left, top, right, bottom = pieces_box(pieces)
         if bottom - top <= max_height and left >= 0 and right <= width:
-            return pieces, True, kit.smallest
-    return pieces, False, kit.smallest
+            if not kit.cut:
+                return pieces, True, kit
+            fallback = fallback or (pieces, kit)
+    if fallback:
+        return fallback[0], False, fallback[1]
+    return pieces, False, kit
+
+
+def least_height(card: dict, width: int, colors: dict) -> int:
+    """The least height the card needs to fit with readable text: its height at the smallest size where
+    none of its text is cut short (or, if it's cut at every size, at its smallest size)."""
+    module = card_types()[card["type"]]
+    keys = {key for key, _ in card_elements(card)}
+    heights = []
+    for scale in reversed(card_scales(card)):   # smallest first
+        kit = Kit(width, scale, colors)
+        pieces = [p for p in module.draw(card["content"], used_layout(card), kit) if p and p.key in keys]
+        if not pieces:
+            return 0
+        left, top, right, bottom = pieces_box(pieces)
+        heights.append(int(bottom - top + 0.999))
+        if not kit.cut and left >= 0 and right <= width:
+            return heights[-1]
+    return heights[0]
 
 
 def fits(card: dict, width: int, max_height: int, colors: dict) -> bool:
-    """Whether the card fits width × max_height at one of its drawn sizes, without being shrunk as a
-    last resort (which can make its text too small to read on a phone). Used by app/autoproduce.py."""
+    """Whether the card fits width × max_height at one of its drawn sizes, with none of its text cut short
+    and without being shrunk as a last resort (which can make its text too small to read on a phone).
+    Used by app/autoproduce.py and the renderer."""
     return draw_scaled(card, width, max_height, colors)[1]
 
 
-def text_size(card: dict, width: int, max_height: int, colors: dict) -> int | None:
-    """The smallest text on the card, in pixels, as it ends up in width × max_height (after any last-resort
-    shrinking). None if the card has no text."""
-    pieces, fitted, smallest = draw_scaled(card, width, max_height, colors)
-    if fitted or smallest is None or not pieces:
-        return smallest
+def cut_text(card: dict, width: int, max_height: int, colors: dict) -> list[str]:
+    """The card's text that gets cut short ("…") as it's drawn in width × max_height."""
+    _, _, kit = draw_scaled(card, width, max_height, colors)
+    return list(dict.fromkeys(kit.cut)) if kit else []
+
+
+def shrink_factor(card: dict, width: int, max_height: int, colors: dict) -> float:
+    """How much the card is shrunk as a last resort to fit width × max_height (1: not at all)."""
+    pieces, fitted, _ = draw_scaled(card, width, max_height, colors)
+    if not pieces:
+        return 1.0
     left, top, right, bottom = pieces_box(pieces)
-    return int(smallest * min(1.0, max_height / max(1, bottom - top), width / max(1, right - min(0, left))))
+    return min(1.0, max_height / max(1, bottom - top), width / max(1, right - min(0, left)))
+
+
+def text_size(card: dict, width: int, max_height: int, colors: dict) -> int | None:
+    """The card's smallest font size, in pixels, as it ends up in width × max_height (after any last-resort
+    shrinking). None if the card has no text."""
+    _, _, kit = draw_scaled(card, width, max_height, colors)
+    if not kit or kit.smallest is None:
+        return None
+    return int(kit.smallest * shrink_factor(card, width, max_height, colors))
+
+
+def letter_height(card: dict, width: int, max_height: int, colors: dict) -> int | None:
+    """How tall the card's smallest capital letters are, in pixels, as it ends up in width × max_height
+    (after any last-resort shrinking): what drawing.MIN_TEXT is about. None if the card has no text."""
+    _, _, kit = draw_scaled(card, width, max_height, colors)
+    if not kit or kit.shortest_caps is None:
+        return None
+    return int(kit.shortest_caps * shrink_factor(card, width, max_height, colors))
 
 
 def prepare(card: dict, width: int, max_height: int, colors: dict) -> tuple[list[Piece], int]:

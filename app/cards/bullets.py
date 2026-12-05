@@ -26,9 +26,11 @@ ENTRANCE = "slide-up"
 ENTRANCES = ("slide-up", "pop", "fade")
 SAMPLE = {
     "heading": "Key points",
-    "bullets": ["Revenue up 18% in Q3", "Biggest cost: shipping", "Deadline moved to Dec 12"],
+    "bullets": ["Revenue up 18% in Q3", "Biggest cost: shipping", "Deadline: Dec 12"],
     "icons": [{"icon": "file-text", "label": "PDF"}, {"icon": "sheet", "label": "XLSX"}, {"icon": "play", "label": "MP4"}],
 }
+# Mini-cards take more room than a list: at a readable size they suit points without the icon row.
+LAYOUT_SAMPLES = {"cards": {**SAMPLE, "icons": []}}
 
 TEXT_SIZE, LINE_HEIGHT, PAD = 36, 1.4, 40
 TILE_W, TILE_H, ICON_SIZE = 168, 140, 58
@@ -61,17 +63,22 @@ def draw_icons(content: dict, kit) -> tuple[list, float]:
     if not items:
         return [], 0.0
     gap = kit.u(24)
-    tile_w = min(kit.u(TILE_W), (kit.width - gap * (len(items) - 1)) / len(items))
-    tile_h = kit.u(TILE_H)
+    widest = max(kit.length(item["label"], "card_bold", 26) for item in items) + kit.u(32)
+    tile_w = min(max(kit.u(TILE_W), widest), (kit.width - gap * (len(items) - 1)) / len(items))
+    any_label = any(item["label"] for item in items)
+    label_h = kit.px("card_bold", 26) * 1.25 if any_label else 0
+    # Tall enough for the icon and the label under it (the label may be held at the readable minimum).
+    tile_h = max(kit.u(TILE_H), kit.u(ICON_SIZE) + label_h + kit.u(36))
     pieces = []
     for i, item in enumerate(items):
         tile = kit.box(tile_w, tile_h, kit.u(20), fill=kit.color("card_surface"), outline=kit.color("card_border"))
         draw = ImageDraw.Draw(tile)
         label = kit.shorten(item["label"], "card_bold", 26, tile_w - kit.u(16))
-        icon_y = tile_h * (0.4 if label else 0.5)
+        icon_y = (tile_h - label_h) / 2 if label else tile_h / 2
         kit.icon(draw, tile_w / 2, icon_y, item["icon"] or "circle", ICON_SIZE, icon_colors(kit)[i % 4])
         if label:
-            draw.text((tile_w / 2, tile_h * 0.8), label, font=kit.font("card_bold", 26), fill=kit.color("text"), anchor="mm")
+            draw.text((tile_w / 2, tile_h - kit.u(14) - label_h / 2), label, font=kit.font("card_bold", 26),
+                      fill=kit.color("text"), anchor="mm")
         pieces.append(piece(f"icon-{i}", tile, i * (tile_w + gap), 0))
     return pieces, tile_h
 
@@ -131,8 +138,9 @@ def draw(content: dict, layout: str, kit) -> list:
     inner = kit.width - 2 * pad
     parts, y = [], pad * 0.8
     if content["heading"]:
-        parts.append(("heading", heading_tile(kit, content["heading"], inner), y))
-        y += kit.u(40) + kit.u(16)
+        heading = heading_tile(kit, content["heading"], inner)
+        parts.append(("heading", heading, y))
+        y += max(kit.u(40), heading.height) + kit.u(16)
     for i, text in enumerate(bullets):
         tile = bullet_tile(kit, text, inner, layout, i)
         parts.append((f"bullet-{i}", tile, y))
@@ -148,8 +156,9 @@ def draw_mini_cards(content: dict, kit, top: float) -> list:
     """Each bullet in its own small box with an accent stripe on the left."""
     pieces, y = [], top
     if content["heading"]:
-        pieces.append(piece("heading", heading_tile(kit, content["heading"], kit.width), 0, y))
-        y += kit.u(40) + kit.u(16)
+        heading = heading_tile(kit, content["heading"], kit.width)
+        pieces.append(piece("heading", heading, 0, y))
+        y += max(kit.u(40), heading.height) + kit.u(16)
     pad = kit.u(28)
     for i, text in enumerate(content["bullets"]):
         inner = bullet_tile(kit, text, kit.width - 2 * pad - kit.u(12), "numbered", i)

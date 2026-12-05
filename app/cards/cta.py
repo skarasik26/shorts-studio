@@ -2,7 +2,8 @@
 
 Like the reference's Outro: a big bookmark icon, "Save this", and "and try one today." under it.
 Layouts: centered (big icon over big text), or a banner (icon in a circle beside the text, in a box).
-Elements: the icon, the headline, then the subline.
+Elements: the headline (with the icon: the card arrives with its headline, never as an empty box
+with only an icon), then the subline. With no headline, the icon is its own element.
 """
 
 from PIL import ImageDraw
@@ -23,17 +24,25 @@ ENTRANCES = ("pop", "slide-up", "fade")
 SAMPLE = {"icon": "bookmark", "headline": "Save this", "subline": "and try one today."}
 
 
+def icon_key(content: dict) -> str:
+    """The element the icon appears with: the headline's, so the card never shows up with only an icon."""
+    return "headline" if content["headline"] else "icon"
+
+
 def elements(content: dict, layout: str) -> list[tuple[str, str]]:
-    out = [("icon", f"Icon: {content['icon']}")] if is_icon(content["icon"]) else []
+    out = []
     if content["headline"]:
         out.append(("headline", f"Headline: {content['headline'][:30]}"))
+    elif is_icon(content["icon"]):
+        out.append(("icon", f"Icon: {content['icon']}"))
     if content["subline"]:
         out.append(("subline", f"Line under it: {content['subline'][:30]}"))
     return out
 
 
 def said(content: dict, layout: str) -> dict:
-    """Parts you'd say out loud, so each appears as you say it."""
+    """Parts you'd say out loud, so each appears as you say it. The icon comes in with the headline, so
+    the card arrives as its headline is said (not as an icon in an empty box, waiting for it)."""
     return {key: content[key] for key in ("headline", "subline") if content[key]}
 
 
@@ -44,6 +53,8 @@ def text_block(kit, text: str, kind: str, size: float, width: float, color, alig
         if len(lines) <= max_lines or size <= 24:
             break
         size *= 0.92
+    if len(lines) > max_lines:
+        kit.cut.append(text)
     lines = [kit.shorten(l, kind, size, width) for l in lines[:max_lines]]
     line_h = kit.px(kind, size) * 1.2
     tile = kit.canvas(width, line_h * len(lines) + kit.px(kind, size) * 0.3)
@@ -62,7 +73,7 @@ def draw(content: dict, layout: str, kit) -> list:
         size = kit.u(210)
         tile = kit.canvas(size, size)
         if kit.icon(ImageDraw.Draw(tile), size / 2, size / 2, content["icon"], 190, kit.color("accent")):
-            pieces.append(piece("icon", tile, (width - size) / 2, 0))
+            pieces.append(piece(icon_key(content), tile, (width - size) / 2, 0))
             y = size + kit.u(20)
     if content["headline"]:
         tile = text_block(kit, content["headline"], "title", 112, width, kit.color("text"), "center", 2)
@@ -97,7 +108,7 @@ def draw_banner(content: dict, kit) -> list:
         draw = ImageDraw.Draw(circle)
         draw.ellipse((0, 0, d - 1, d - 1), fill=kit.color("accent"))
         kit.icon(draw, d / 2, d / 2, content["icon"], 76, kit.on("accent"))
-        pieces.append(piece("icon", circle, pad, (height - d) / 2))
+        pieces.append(piece(icon_key(content), circle, pad, (height - d) / 2))
     y = (height - text_h) / 2
     if headline:
         pieces.append(piece("headline", headline, text_left, y))

@@ -33,6 +33,7 @@ import tempfile
 import threading
 import traceback
 import zlib
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -900,38 +901,221 @@ def revealed(image: Image.Image, share: float, soft: bool) -> Image.Image:
     return image
 
 
+# ---------- Cards: where they sit, moment by moment ----------
+# What's on screen decides the layout (review of 2026-12-05):
+# - A card's box (a list panel, a code window) hugs the parts shown so far and grows as parts come in,
+#   so a box never shows up empty.
+# - Whatever is showing is centered in the card area: up and down, and side to side for cards whose
+#   parts have no fixed side (a chat keeps "me" on the right; a headline keeps its lines still).
+# - A card on screen by itself is drawn at its "alone" size: as big as fits the whole area. When the
+#   second card comes in, the first shrinks into its place in the stack (a short cross-fade).
+# Every change glides over LAYOUT_MOVE seconds instead of jumping.
+
+LAYOUT_MOVE = 0.45            # seconds the cards take to glide to a new layout
+KEEP_SIDES = {"chat", "headline"}   # card types whose parts aren't re-centered side to side
+
+
+@dataclass
+class CardBox:
+    """A card's background box (frame piece) with parts drawn inside it, so it can be drawn shorter:
+    rows between the lowest part shown and the lowest part of all are cut out of its middle."""
+    inside: list[int]    # the pieces inside it (indexes into the version's pieces)
+    pad: float           # the box's padding under its lowest part
+    full_cut: float      # where that padding starts (from the box's top)
+    min_cut: float       # the box can't be cut above this row: something is drawn on it there
+
+
+@dataclass
+class CardVersion:
+    """A card drawn at one size: its pieces, and its boxes that can grow."""
+    pieces: list
+    boxes: dict          # piece index -> CardBox
+    center_x: float      # the middle of all its pieces, side to side
+
+
+def card_boxes(pieces: list) -> dict:
+    """{frame piece index: CardBox} for the background boxes that have other parts inside them.
+    (A frame with nothing inside, like the arrow over a list or a whole "before" picture, is left alone.)"""
+    boxes = {}
+    for i, f in enumerate(pieces):
+        if not f.frame:
+            continue
+        right, bottom = f.x + f.image.width, f.y + f.image.height
+        inside = [j for j, p in enumerate(pieces) if j != i and not p.frame and p.x >= f.x - 1 and p.y >= f.y - 1
+                  and p.x + p.image.width <= right + 1 and p.y + p.image.height <= bottom + 1]
+        if not inside:
+            continue
+        full_cut = max(0, min(f.image.height, round(max(pieces[j].y + pieces[j].image.height for j in inside) - f.y)))
+        rows = np.asarray(f.image)
+        if full_cut < 1:
+            continue
+        plain = rows[full_cut - 1]
+        drawn = [y for y in range(full_cut) if not np.array_equal(rows[y], plain)]
+        boxes[i] = CardBox(inside, f.image.height - full_cut, full_cut, (drawn[-1] + 1) if drawn else 0)
+    return boxes
+
+
+def card_version(pieces: list) -> CardVersion:
+    left, _, right, _ = cards.pieces_box(pieces)
+    return CardVersion(pieces, card_boxes(pieces), (left + right) / 2)
+
+
+def box_height(box: CardBox, pieces: list, frame, shown: set) -> float:
+    """How tall a box is drawn when the parts `shown` are on screen (0: none of its parts are, so it isn't drawn)."""
+    bottoms = [pieces[j].y + pieces[j].image.height - frame.y for j in box.inside if pieces[j].key in shown]
+    if not bottoms:
+        return 0.0
+    return min(box.full_cut, max(box.min_cut, max(bottoms))) + box.pad
+
+
+def cut_box(image: Image.Image, box: CardBox, height: float) -> Image.Image:
+    """The box drawn `height` pixels tall: its top, then its bottom padding, with the middle cut out."""
+    height = round(height)
+    if height >= image.height:
+        return image
+    top = max(1, min(round(box.full_cut), height - round(box.pad)))
+    out = Image.new("RGBA", (image.width, top + image.height - round(box.full_cut)), (0, 0, 0, 0))
+    out.paste(image.crop((0, 0, image.width, top)), (0, 0))
+    out.paste(image.crop((0, round(box.full_cut), image.width, image.height)), (0, top))
+    return out
+
+
+def shown_box(version: CardVersion, shown: set, heights: dict) -> tuple | None:
+    """The box around the parts `shown`, with each box at its height in `heights` (None if nothing shows)."""
+    edges = []
+    for i, p in enumerate(version.pieces):
+        if p.key not in shown:
+            continue
+        h = heights.get(i, p.image.height) if i in version.boxes else p.image.height
+        if h <= 0:
+            continue
+        edges.append((p.x, p.y, p.x + p.image.width, p.y + h))
+    if not edges:
+        return None
+    return (min(e[0] for e in edges), min(e[1] for e in edges), max(e[2] for e in edges), max(e[3] for e in edges))
+
+
+def layout_targets(section_cards: list[dict], room: float, width: float, shown: list[set]) -> list[dict | None]:
+    """Where each card should be when the parts `shown` (one set per card) are on screen:
+    [{"mode": "alone" | "shared", "offset": {mode: (x, y)}, "heights": {mode: {box: height}}}, or None]."""
+    visible = [i for i, s in enumerate(shown) if s]
+    mode = "alone" if len(visible) == 1 else "shared"
+    targets, boxes = [None] * len(section_cards), {}
+    for i in visible:
+        item = section_cards[i]
+        heights = {m: {b: box_height(box, item[m].pieces, item[m].pieces[b], shown[i])
+                       for b, box in item[m].boxes.items()} for m in ("alone", "shared")}
+        box = shown_box(item[mode], shown[i], heights[mode])
+        if box is None:
+            continue
+        boxes[i] = box
+        targets[i] = {"mode": mode, "heights": heights}
+    placed = [i for i in visible if i in boxes]
+    total = sum(boxes[i][3] - boxes[i][1] for i in placed) + CARD_STACK_GAP * max(0, len(placed) - 1)
+    y = CARD_MARGIN_Y + max(0.0, (room - total) / 2)
+    for i in placed:
+        item, (left, top, right, bottom) = section_cards[i], boxes[i]
+        dx = 0.0 if item["keep_sides"] else (width - (right - left)) / 2 - left
+        here = (CARD_MARGIN + dx, y - top)
+        other = "shared" if mode == "alone" else "alone"
+        # The other size of the card sits where this one does (lined up at the top middle), for the cross-fade.
+        there = (here[0] + item[mode].center_x - item[other].center_x, here[1])
+        targets[i]["offset"] = {mode: here, other: there}
+        y += bottom - top + CARD_STACK_GAP
+    return targets
+
+
+def card_state(layout: dict, i: int, t: float) -> dict | None:
+    """Card i's layout at time t, gliding from each layout to the next: {"alone": weight of the alone
+    size (0-1), "offset": {mode: (x, y)}, "heights": {mode: {box: height}}}, or None before it shows."""
+    state = None
+    for start, targets in layout["events"]:
+        if start > t:
+            break
+        target = targets[i]
+        if target is None:
+            continue
+        weight = 1.0 if target["mode"] == "alone" else 0.0
+        if state is None:  # it just came on screen: it starts where it belongs
+            state = {"alone": weight, "offset": dict(target["offset"]),
+                     "heights": {m: dict(h) for m, h in target["heights"].items()}}
+            continue
+        p = motion.ease_out(motion.progress(t, start, LAYOUT_MOVE))
+        state["alone"] += (weight - state["alone"]) * p
+        for m, (x, y) in target["offset"].items():
+            ox, oy = state["offset"][m]
+            state["offset"][m] = (ox + (x - ox) * p, oy + (y - oy) * p)
+        for m, heights in target["heights"].items():
+            now = state["heights"][m]
+            for b, h in heights.items():
+                old = now.get(b, 0.0)
+                now[b] = h if old <= 0 or h <= 0 else old + (h - old) * p   # a box that just appeared: no growing from 0
+    return state
+
+
+def draw_version(layer: Image.Image, timed: dict, version: CardVersion, t: float, offset: tuple, heights: dict,
+                 weight: float) -> None:
+    """Draw one size of a card onto the layer, each element in its entrance style."""
+    already_in = timed.get("from_start", ())   # the opening frame: these parts are there from frame 0
+    for i, p in enumerate(version.pieces):
+        style = motion.frame_style(timed["style"]) if p.frame else timed["style"]
+        look = (motion.entrance_look(style, t, timed["times"][p.key]) if p.key not in already_in
+                else motion.entrance_look(style, 1.0, 0.0))   # long finished: fully in
+        if look["alpha"] <= 0:
+            continue
+        image, x, y = p.image, offset[0] + p.x, offset[1] + p.y + look["rise"]
+        if i in version.boxes:
+            if heights.get(i, 0) <= 0:   # none of its parts are showing yet: no empty box
+                continue
+            image = cut_box(image, version.boxes[i], heights[i])
+        if p.animate is not None and p.key not in already_in:  # a number counting up, a bar filling, ...
+            image = p.image_at(motion.fill(t, timed["times"][p.key]))
+        if look["reveal"] < 1:
+            image = revealed(image, look["reveal"], look["soft"])
+        if look["scale"] != 1:
+            w, h = max(1, round(image.width * look["scale"])), max(1, round(image.height * look["scale"]))
+            x, y = x + (image.width - w) / 2, y + (image.height - h) / 2
+            image = image.resize((w, h), Image.Resampling.BICUBIC)
+        put(layer, image, x, y, look["alpha"] * weight)
+
+
 def draw_cards(scene, canvas: Image.Image, t: float) -> None:
     """The section's illustration cards. Each element enters at its own time (from your voice) in the
-    card's entrance style, and everything dims away with the header as the section ends. Cards are
-    drawn onto a layer the size of the card area, so nothing can spill outside it."""
+    card's entrance style; the layout follows what's on screen (see above); and everything dims away
+    with the header as the section ends. Cards are drawn onto a layer the size of the card area, so
+    nothing can spill outside it."""
     section = section_at(scene.timeline, t)
     if section is None or not section.get("cards"):
         return
     leaving = motion.disappear(t, section["end"], motion.CARD_EXIT)
     if leaving <= 0:
         return
-    area, placed = scene.placed_cards(section)
-    layer = None
-    for timed, pieces, top in placed:
-        already_in = timed.get("from_start", ())   # the opening frame: these parts are there from frame 0
-        for p in pieces:
-            style = motion.frame_style(timed["style"]) if p.frame else timed["style"]
-            look = (motion.entrance_look(style, t, timed["times"][p.key]) if p.key not in already_in
-                    else motion.entrance_look(style, 1.0, 0.0))   # long finished: fully in
-            if look["alpha"] <= 0:
+    layout = scene.card_layout(section)
+    area, layer = layout["area"], None
+    for i, item in enumerate(layout["cards"]):
+        state = card_state(layout, i, t)
+        if state is None:
+            continue
+        if layer is None:
+            layer = Image.new("RGBA", (area[2] - area[0], area[3] - area[1]), (0, 0, 0, 0))
+        same = item["alone"] is item["shared"]
+        weights = {"shared": 1.0} if same else {"alone": state["alone"], "shared": 1 - state["alone"]}
+        for mode, weight in weights.items():
+            if weight < 0.005:
                 continue
-            image, x, y = p.image, CARD_MARGIN + p.x, top + p.y + look["rise"]
-            if p.animate is not None and p.key not in already_in:  # a number counting up, a bar filling, ...
-                image = p.image_at(motion.fill(t, timed["times"][p.key]))
-            if look["reveal"] < 1:
-                image = revealed(image, look["reveal"], look["soft"])
-            if look["scale"] != 1:
-                w, h = max(1, round(image.width * look["scale"])), max(1, round(image.height * look["scale"]))
-                x, y = x + (image.width - w) / 2, y + (image.height - h) / 2
-                image = image.resize((w, h), Image.Resampling.BICUBIC)
-            if layer is None:
-                layer = Image.new("RGBA", (area[2] - area[0], area[3] - area[1]), (0, 0, 0, 0))
-            put(layer, image, x, y, look["alpha"])
+            version, offset = item[mode], state["offset"][mode]
+            # The size it's drawn at while cross-fading: the alone size shrinks toward the shared size.
+            ratio = item["ratio"]   # shared size / alone size
+            zoom = 1.0 if same else (1 + (ratio - 1) * (1 - state["alone"]) if mode == "alone"
+                                     else 1 / ratio + (1 - 1 / ratio) * (1 - state["alone"]))
+            if abs(zoom - 1) < 1e-3:
+                draw_version(layer, item["timed"], version, t, offset, state["heights"][mode], weight)
+                continue
+            own = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+            draw_version(own, item["timed"], version, t, offset, state["heights"][mode], weight)
+            fx, fy = offset[0] + version.center_x, offset[1]   # it grows or shrinks around its top middle
+            w, h = max(1, round(own.width * zoom)), max(1, round(own.height * zoom))
+            put(layer, own.resize((w, h), Image.Resampling.BICUBIC), fx - fx * zoom, fy - fy * zoom)
     if layer is not None:
         # Motion beats: the whole group pushes in (grows around its middle) or shifts up a little.
         scale, up = motion.card_pose(t, section.get("beats", []))
@@ -996,12 +1180,15 @@ class Scene:
         # Cards stop this far above the captions' baseline (at the default size and position: y 1390).
         self.card_bottom = self.caption_baseline - self.caption_size - CAPTION_CLEARANCE
         self._fitted = {}
-        self._placed = {}
+        self._layouts = {}
+        for section in timeline["sections"]:
+            self.fit_auto_layouts(section)
 
     def card_rooms(self, section: dict):
         """How much room each of the section's cards gets: (area, width, room, [(timed card, pieces,
         height, the most height it was allowed)]), where `room` is the area's usable height. Two cards that
-        don't both fit at full size share the room in proportion to their full heights.
+        don't both fit at full size share the room in proportion to their full heights, unless that leaves
+        one too short for readable text: then it gets the height it needs and the other the rest.
         app/autoproduce.py checks that cards fit with this too."""
         area = card_area(self, section)
         width = area[2] - area[0] - 2 * CARD_MARGIN
@@ -1012,27 +1199,82 @@ class Scene:
         total = sum(height for _, _, height, _ in drawn)
         if len(drawn) > 1 and total + gaps > room:
             shares = [int((room - gaps) * height / total) for _, _, height, _ in drawn]
+            # A card whose share is too short for readable text gets the height it needs; the other gets the rest.
+            needs = [cards.least_height(timed["card"], width, self.colors) for timed, *_ in drawn]
+            for i, other in ((0, 1), (1, 0)):
+                if shares[i] < needs[i] <= room - gaps - needs[other]:
+                    shares[i], shares[other] = needs[i], room - gaps - needs[i]
+                    break
             drawn = [(timed, *cards.prepare(timed["card"], width, share, self.colors), share)
                      for (timed, _, _, _), share in zip(drawn, shares)]
         return area, width, room, drawn
 
-    def placed_cards(self, section: dict):
-        """The section's cards drawn and stacked in its card area, centered up and down, worked out once
-        per section: (area, [(timed card, pieces, top inside the area), ...]).
-        Two cards that don't both fit at full size share the room in proportion to their full heights."""
-        if section["id"] not in self._placed:
+    def too_small(self, section: dict) -> list[dict]:
+        """The section's cards that only fit their space with text too small to read (see cards.fits)."""
+        _, width, _, drawn = self.card_rooms(section)
+        return [timed for timed, _, _, allowed in drawn if not cards.fits(timed["card"], width, allowed, self.colors)]
+
+    def fit_auto_layouts(self, section: dict) -> None:
+        """If a card only fits its space with text too small to read (or cut short), try the other layouts
+        of the section's cards on "Auto" (one card at a time, those suiting their content, in order) and
+        keep the first that makes every card readable; the section's cards are then re-timed.
+        Cards with a layout you picked are left as they are (autoproduce refuses plans like that)."""
+        if not section.get("cards") or not self.too_small(section):
+            return
+        visual = section["visual"]
+        for timed in section["cards"]:
+            if timed["card"]["layout"] != "auto":
+                continue
+            for layout in cards.fitting_layouts(timed["card"]):
+                if layout == cards.used_layout(timed["card"]):
+                    continue
+                raw = [dict(c) if isinstance(c, dict) else c for c in visual["cards"]]
+                raw[timed["index"]] = {**raw[timed["index"]], "auto_layout": layout}
+                trial = {**section, "visual": {**visual, "cards": raw}}
+                trial["cards"] = timed_cards(trial)
+                if not self.too_small(trial):
+                    section["visual"], section["cards"] = trial["visual"], trial["cards"]
+                    section["beats"] = motion_beats(section)
+                    return
+
+    def card_layout(self, section: dict) -> dict:
+        """The section's cards at both sizes and the layout they take as each part comes in, worked out
+        once per section: {"area", "room", "width", "cards": [{"timed", "alone", "shared", "ratio",
+        "keep_sides"}], "events": [(time, targets from layout_targets), ...]}."""
+        if section["id"] not in self._layouts:
             area, width, room, drawn = self.card_rooms(section)
-            stacked, y = [], CARD_MARGIN_Y
-            for timed, pieces, height, _ in drawn:
-                if pieces:
-                    stacked.append([timed, pieces, y])
-                    y += height + CARD_STACK_GAP
-            if stacked:  # centered in the space between the header (or top bar) and the captions
-                shift = max(0, (room - (y - CARD_STACK_GAP - CARD_MARGIN_Y)) / 2)
-                for item in stacked:
-                    item[2] += shift
-            self._placed[section["id"]] = (area, stacked)
-        return self._placed[section["id"]]
+            items = []
+            for timed, pieces, height, allowed in drawn:
+                shared = card_version(pieces)
+                if allowed < room:   # squeezed to share the area: it also has a bigger size for when it's alone
+                    alone_pieces, alone_height = cards.prepare(timed["card"], width, room, self.colors)
+                    alone, ratio = card_version(alone_pieces), height / max(1, alone_height)
+                else:
+                    alone, ratio = shared, 1.0
+                items.append({"timed": timed, "alone": alone, "shared": shared, "ratio": ratio,
+                              "keep_sides": timed["card"]["type"] in KEEP_SIDES})
+            times = sorted({t for item in items for t in item["timed"]["times"].values()})
+            events = [(e, layout_targets(items, room, width,
+                                         [{k for k, at in item["timed"]["times"].items() if at <= e + 1e-9}
+                                          for item in items]))
+                      for e in times]
+            self._layouts[section["id"]] = {"area": area, "room": room, "width": width, "cards": items,
+                                            "events": events}
+        return self._layouts[section["id"]]
+
+    def placed_cards(self, section: dict):
+        """Where the section's cards end up once every part is on screen: (area, [(timed card, pieces,
+        top inside the area), ...]). Each piece's x is where it's drawn, less CARD_MARGIN."""
+        layout = self.card_layout(section)
+        placed = []
+        final = layout["events"][-1][1] if layout["events"] else []
+        for item, target in zip(layout["cards"], final):
+            if target is None:
+                continue
+            x, y = target["offset"]["shared"]
+            pieces = [replace(p, x=p.x + x - CARD_MARGIN) for p in item["shared"].pieces]
+            placed.append((item["timed"], pieces, y))
+        return layout["area"], placed
 
     def fitted(self, text: str, size: int, max_width: float) -> tuple[list[str], int]:
         key = (text, size, max_width)

@@ -27,14 +27,17 @@ FIELDS = [
 LAYOUTS = [("editor", "Editor window"), ("terminal", "Terminal"), ("before_after", "Before / after")]
 ENTRANCE = "type-on"
 ENTRANCES = ("type-on", "wipe", "fade")
+# Code at a phone-readable size (capitals 44 px tall) fits about 20 characters a line: keep lines short.
 SAMPLE = {
     "file": "average.py",
-    "code": ["def average(nums):", "    if not nums:", "        return 0  # fixed!", "    return sum(nums) / len(nums)"],
+    "code": ["def average(xs):", "    if not xs:", "        return 0", "    n = len(xs)", "    return sum(xs)/n"],
     "badge": "Bug fixed",
     "before": [],
 }
 # Examples for layouts the main sample doesn't fill (used by the tests, so every layout gets drawn).
-LAYOUT_SAMPLES = {"before_after": {**SAMPLE, "before": ["def average(nums):", "    return sum(nums) / len(nums)"]}}
+# Before / after is two windows: at a readable size it suits a short fix, like this one.
+LAYOUT_SAMPLES = {"before_after": {"file": "check.py", "code": ["if xs is None:"], "badge": "Bug fixed",
+                                   "before": ["if xs == None:"]}}
 
 CODE_SIZE, MIN_CODE_SIZE, LINE_HEIGHT = 33, 20, 1.55
 PAD, BAR, RADIUS = 40, 64, 22
@@ -109,25 +112,38 @@ def draw_line(kit, line: str, size: float, max_width: float, colors: dict | None
     return canvas
 
 
-def window(kit, width: float, height: float, title: str, dark: bool):
-    """The window: rounded box, a title bar with three dots, and the title in the middle."""
+def bar_height(kit) -> float:
+    """The title bar's height: taller when its text is held at the readable minimum."""
+    return max(kit.u(BAR), kit.px("card", 26) * 1.35)
+
+
+def window(kit, width: float, height: float, title: str, dark: bool, label: str = ""):
+    """The window: rounded box, a title bar with three dots, and the title in the middle (or just after the
+    dots, if a label in the top-right corner leaves no room for it in the middle)."""
     surface = kit.mixed("card_surface", "outline", 0.55) if dark else kit.color("card_surface")
     canvas = kit.box(width, height, kit.u(RADIUS), fill=surface, outline=kit.color("card_border"))
     draw = ImageDraw.Draw(canvas)
-    bar = kit.u(BAR)
+    bar = bar_height(kit)
     draw.line((kit.u(2), bar, width - kit.u(3), bar), fill=kit.color("card_border"), width=kit.u(2))
     for i, color in enumerate([kit.color("accent"), kit.mixed("accent", "success", 0.5), kit.color("success")]):
         cx, r = kit.u(PAD) + i * kit.u(28), kit.u(8)
         draw.ellipse((cx - r, bar / 2 - r, cx + r, bar / 2 + r), fill=color)
     if title:
-        title = kit.shorten(title, "card", 26, width - kit.u(240))
-        draw.text((width / 2, bar / 2), title, font=kit.font("card", 26), fill=kit.color("muted"), anchor="mm")
+        dots_end = kit.u(PAD) + 2 * kit.u(28) + kit.u(8) + kit.u(20)
+        label_w = kit.length(label, "card_bold", 22) + kit.u(PAD) + kit.u(20) if label else 0
+        side = max(dots_end, label_w, kit.u(120))
+        if kit.length(title, "card", 26) <= width - 2 * side:
+            draw.text((width / 2, bar / 2), title, font=kit.font("card", 26), fill=kit.color("muted"), anchor="mm")
+        else:
+            title = kit.shorten(title, "card", 26, width - dots_end - max(label_w, kit.u(PAD)))
+            draw.text((dots_end, bar / 2), title, font=kit.font("card", 26), fill=kit.color("muted"), anchor="lm")
     return canvas
 
 
 def _badge(kit, text: str):
     """A green pill with a check mark and the badge text."""
-    size, height = 34, kit.u(76)
+    size = 34
+    height = max(kit.u(76), kit.px("card_bold", size) * 1.45)
     text = kit.shorten(text, "card_bold", size, kit.width * 0.6)
     width = kit.length(text, "card_bold", size) + kit.u(48) + kit.u(48) + kit.u(10)
     canvas = kit.box(width, height, height / 2, fill=kit.color("success"))
@@ -145,12 +161,12 @@ def draw_panel(kit, content, lines: list[tuple[int, str]], top: float, title: st
     inner = width - 2 * kit.u(PAD)
     size = code_size(kit, [l for _, l in lines], inner)
     line_h = kit.px("code", size) * LINE_HEIGHT
-    body_top = kit.u(BAR) + kit.u(PAD) * 0.45
+    body_top = bar_height(kit) + kit.u(PAD) * 0.45
     height = body_top + line_h * len(lines) + kit.u(PAD) * 0.6
     pieces = []
-    frame = window(kit, width, height, title, dark)
+    frame = window(kit, width, height, title, dark, label[0] if label else "")
     if label:  # (text, color), e.g. ("AFTER", green)
-        ImageDraw.Draw(frame).text((width - kit.u(PAD), kit.u(BAR) / 2), label[0], font=kit.font("card_bold", 22),
+        ImageDraw.Draw(frame).text((width - kit.u(PAD), bar_height(kit) / 2), label[0], font=kit.font("card_bold", 22),
                                    fill=label[1], anchor="rm")
     pieces.append(piece(frame_key or key_for(lines[0][0]), frame, 0, top, frame=True))
     for row, (i, line) in enumerate(lines):
@@ -167,13 +183,12 @@ def draw(content: dict, layout: str, kit) -> list:
         before = [(i, l) for i, l in enumerate(content["before"]) if l.strip()]
         canvas = kit.canvas(kit.width, 2000)
         panel, before_bottom = draw_panel(kit, content, before, 0, content["file"], False, None,
-                                          plain=kit.color("muted"), key_for=lambda i: "before")
+                                          plain=kit.color("muted"), key_for=lambda i: "before",
+                                          label=("BEFORE", kit.color("muted")))
         for p in panel:  # the whole "before" panel is one element: flatten it onto one canvas
             canvas.alpha_composite(p.image, (round(p.x), round(p.y)))
-        # A "BEFORE" tag on the panel, and an arrow pointing down to the new code.
+        # An arrow pointing down to the new code.
         draw = ImageDraw.Draw(canvas)
-        draw.text((kit.width - kit.u(PAD), kit.u(BAR) / 2), "BEFORE", font=kit.font("card_bold", 22),
-                  fill=kit.color("muted"), anchor="rm")
         kit.icon(draw, kit.width / 2, before_bottom + kit.u(32), "arrow-down", 44, kit.color("accent"))
         pieces.append(piece("before", canvas))
         bottom = before_bottom + kit.u(64)
@@ -192,7 +207,7 @@ def draw(content: dict, layout: str, kit) -> list:
             panel, bottom = draw_panel(kit, content, lines, 0, title, True, None, plain=kit.color("muted"))
             pieces += [p for p in panel if p.frame]
             line_h = kit.px("code", size) * LINE_HEIGHT
-            body_top = kit.u(BAR) + kit.u(PAD) * 0.45
+            body_top = bar_height(kit) + kit.u(PAD) * 0.45
             for row, (i, line) in enumerate(lines):
                 command = line.lstrip().startswith("$")
                 tile = kit.canvas(inner, line_h)

@@ -62,6 +62,7 @@ def their_name(content: dict) -> str:
 def text_lines(kit, text: str, size: float, max_width: float) -> list[str]:
     lines = kit.wrap(text, "card", size, max_width)
     if len(lines) > MAX_LINES:
+        kit.cut.append(text)   # too long for a bubble: cut short, which doesn't count as fitting
         lines = lines[:MAX_LINES]
         lines[-1] = kit.shorten(lines[-1] + " …", "card", size, max_width)
     return [kit.shorten(line, "card", size, max_width) for line in lines]
@@ -107,7 +108,8 @@ def draw(content: dict, layout: str, kit) -> list:
 
 def draw_phone(content: dict, kit) -> list:
     """Bubbles inside a phone outline with the other person's name at the top."""
-    phone_w = min(kit.width, kit.u(600))
+    grow = kit.px("card", 28) / kit.u(28)   # more than 1 when the text is held at the readable minimum
+    phone_w = min(kit.width, kit.u(600) * max(1.0, grow))
     left = (kit.width - phone_w) / 2
     pad, header = kit.u(26), kit.u(104)
     bubbles, bottom = stack_bubbles(kit, content, left + pad, phone_w - 2 * pad, header + kit.u(24), 28)

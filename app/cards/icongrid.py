@@ -29,6 +29,11 @@ SAMPLE = {"heading": "", "items": [
 
 
 TILE_LABEL_MAX = 14   # grid and row tiles are narrow: longer labels only suit the list
+ROW_MAX, ROW_LABEL_MAX = 3, 6   # a row splits the width: more tiles or longer labels get cut at a readable size
+LAYOUT_SAMPLES = {"row": {"heading": "", "items": [
+    {"icon": "presentation", "label": "Slides"}, {"icon": "file-text", "label": "Docs"},
+    {"icon": "circle-play", "label": "Videos"},
+]}}
 
 
 def layout_fits(content: dict, layout: str) -> bool:
@@ -37,7 +42,7 @@ def layout_fits(content: dict, layout: str) -> bool:
     if layout == "grid":
         return count >= 2 and short
     if layout == "row":
-        return count <= 4 and short
+        return count <= ROW_MAX and all(len(item["label"]) <= ROW_LABEL_MAX for item in content["items"])
     return True
 
 
@@ -59,16 +64,33 @@ def icon_color(kit, i: int):
             kit.mixed("glow_2", "text", 0.55)][i % 4]
 
 
+def label_lines(kit, label: str, width: float, label_size: float) -> list[str]:
+    """A tile's label, wrapped onto up to 2 lines (a long word is cut short, which doesn't count as fitting)."""
+    if not label:
+        return []
+    return [kit.shorten(l, "card_bold", label_size, width - kit.u(20))
+            for l in kit.first_lines(label, "card_bold", label_size, width - kit.u(20), 2)]
+
+
+def tile_height(kit, items: list, width: float, least: float, icon_size: float, label_size: float) -> float:
+    """How tall the tiles must be: `least`, or more for the icon and a label held at the readable minimum."""
+    rows = max([len(label_lines(kit, item["label"], width, label_size)) for item in items] or [0])
+    return max(least, kit.u(icon_size) + rows * kit.px("card_bold", label_size) * 1.2 + kit.u(56))
+
+
 def tile(kit, item: dict, i: int, width: float, height: float, icon_size: float, label_size: float):
     """A tile with the icon in the middle and the label under it."""
     canvas = kit.box(width, height, kit.u(20), fill=kit.color("card_surface"), outline=kit.color("card_border"))
     draw = ImageDraw.Draw(canvas)
-    label = kit.shorten(item["label"], "card_bold", label_size, width - kit.u(20))
-    icon_y = height * (0.42 if label else 0.5)
+    lines = label_lines(kit, item["label"], width, label_size)
+    line_h = kit.px("card_bold", label_size) * 1.2
+    text_h = line_h * len(lines)
+    icon_y = (height - text_h) / 2 if lines else height / 2
     kit.icon(draw, width / 2, icon_y, item["icon"] or "circle", icon_size, icon_color(kit, i))
-    if label:
-        draw.text((width / 2, height * 0.8), label, font=kit.font("card_bold", label_size), fill=kit.color("text"),
-                  anchor="mm")
+    top = height - kit.u(18) - text_h
+    for row, line in enumerate(lines):
+        draw.text((width / 2, top + row * line_h + line_h / 2), line, font=kit.font("card_bold", label_size),
+                  fill=kit.color("text"), anchor="mm")
     return canvas
 
 
@@ -114,6 +136,7 @@ def draw(content: dict, layout: str, kit) -> list:
         cols = 2 if len(items) <= 4 else 3
         w = (width - gap * (cols - 1)) / cols
         h, icon, label = kit.u(210) if cols == 2 else kit.u(190), 84 if cols == 2 else 66, 30 if cols == 2 else 26
+    h = tile_height(kit, items, w, h, icon, label)
     for i, item in enumerate(items):
         x, top = (i % cols) * (w + gap), y + (i // cols) * (h + gap)
         pieces.append(piece(f"item-{i}", tile(kit, item, i, w, h, icon, label), x, top))

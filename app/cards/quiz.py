@@ -33,6 +33,7 @@ LAYOUT_SAMPLES = {
 }
 
 LETTERS = "ABCD"
+TRUE_FALSE_MAX = 14   # longest answer the big true / false buttons suit (2 short lines at a readable size)
 PAD = 36
 
 
@@ -48,8 +49,8 @@ def layout_fits(content: dict, layout: str) -> bool:
     count = len(content["options"])
     if layout == "grid":
         return count in (3, 4)
-    if layout == "true_false":
-        return count == 2
+    if layout == "true_false":   # two big buttons, side by side: for short answers like "True" / "False"
+        return count == 2 and all(len(o) <= TRUE_FALSE_MAX for o in content["options"])
     return True
 
 
@@ -77,7 +78,7 @@ def said(content: dict, layout: str) -> dict:
 def question_block(kit, content: dict, width: float, size: float, kind: str, align: str = "left"):
     """The small label and the question, on one tile (None if both are empty)."""
     label = content["label"].upper()
-    lines = kit.wrap(content["question"], kind, size, width)[:3] if content["question"] else []
+    lines = kit.first_lines(content["question"], kind, size, width, 3) if content["question"] else []
     line_h = kit.px(kind, size) * 1.25
     label_h = kit.px("card_bold", 22) * 1.3 if label else 0
     tile = kit.canvas(width, label_h + line_h * len(lines) + kit.u(6))
@@ -94,37 +95,55 @@ def question_block(kit, content: dict, width: float, size: float, kind: str, ali
     return tile if (label or lines) else None
 
 
+ROW_SIZE, BOX_SIZE, BIG_SIZE = 31, 32, 54   # answer text: list rows, grid boxes, big true/false buttons
+
+
+def answer_lines(kit, text: str, style: str, width: float, right: bool) -> tuple[list[str], str, float]:
+    """An answer's text wrapped for its box (up to 2 lines): (lines, font kind, size)."""
+    if style == "row":
+        kind, size = ("card_bold" if right else "card"), ROW_SIZE
+        room = width - kit.u(28) - kit.length("A)  ", "card_bold", size) - kit.u(44) - kit.u(28)
+    else:
+        kind, size = ("title", BIG_SIZE) if style == "big" else ("card_bold", BOX_SIZE)
+        room = width - kit.u(40)
+    lines = kit.first_lines(text, kind, size, room, 2)
+    return [kit.shorten(l, kind, size, room) for l in lines], kind, size
+
+
+def option_height(kit, text: str, style: str, width: float, least: float) -> float:
+    """How tall an answer's box must be: `least`, or more if its text wraps (or is held at the readable minimum)."""
+    lines, kind, size = answer_lines(kit, text, style, width, True)
+    extra = kit.u(26) + kit.u(46) if style == "big" else kit.u(24) + (kit.u(30) if style == "box" else 0)
+    return max(least, kit.px(kind, size) * 1.25 * len(lines) + extra)
+
+
 def option_box(kit, text: str, letter: str, width: float, height: float, right: bool, style: str):
     """One answer. `right` draws it revealed: green edge, a tint, and a check mark.
-    style "row" (letter + text on one line), "box" (centered, up to 2 lines), or "big" (large centered text)."""
+    style "row" (letter + text, up to 2 lines), "box" (centered, up to 2 lines), or "big" (large centered text)."""
     if right:
         fill, outline, line = kit.mixed("card_surface", "success", 0.2), kit.color("success"), 3
     else:
         fill, outline, line = kit.mixed("card_surface", "background", 0.35), kit.color("card_border"), 2
     tile = kit.box(width, height, kit.u(16), fill=fill, outline=outline, line=kit.u(line))
     draw = ImageDraw.Draw(tile)
-    check = kit.u(44) if right else 0
+    lines, kind, size = answer_lines(kit, text, style, width, right)
+    line_h = kit.px(kind, size) * 1.25
     if style == "row":
-        size = 31
         prefix = f"{letter})  "
-        kind = "card_bold" if right else "card"
-        room = width - kit.u(28) - kit.length(prefix, "card_bold", size) - check - kit.u(28)
-        baseline = height / 2 + kit.cap_height("card", size) / 2
-        x = kit.u(28) + kit.text(draw, kit.u(28), baseline, prefix, "card_bold", size,
+        top = height / 2 - line_h * len(lines) / 2
+        first = top + (line_h + kit.cap_height("card", size)) / 2
+        x = kit.u(28) + kit.text(draw, kit.u(28), first, prefix, "card_bold", size,
                                  kit.color("success") if right else kit.color("muted"))
-        kit.text(draw, x, baseline, kit.shorten(text, kind, size, room), kind, size, kit.color("text"))
+        for row, l in enumerate(lines):
+            kit.text(draw, x, first + row * line_h, l, kind, size, kit.color("text"))
         if right:
-            kit.icon(draw, width - kit.u(28) - check / 2, height / 2, "check", 36, kit.color("success"))
+            kit.icon(draw, width - kit.u(28) - kit.u(22), height / 2, "check", 36, kit.color("success"))
     else:
         big = style == "big"
-        kind, size = ("title", 54) if big else ("card_bold", 32)
-        lines = kit.wrap(text, kind, size, width - kit.u(40))[:2] if not big else [text]
-        lines = [kit.shorten(l, kind, size, width - kit.u(40)) for l in lines]
-        line_h = kit.px(kind, size) * 1.25
         top = height / 2 - line_h * len(lines) / 2 + (kit.u(26) if big and right else 0)
-        for row, line in enumerate(lines):
-            x = (width - kit.length(line, kind, size)) / 2
-            kit.text(draw, x, top + row * line_h + (line_h + kit.cap_height(kind, size)) / 2, line, kind, size,
+        for row, l in enumerate(lines):
+            x = (width - kit.length(l, kind, size)) / 2
+            kit.text(draw, x, top + row * line_h + (line_h + kit.cap_height(kind, size)) / 2, l, kind, size,
                      kit.color("text"))
         if not big:
             draw.text((kit.u(20), kit.u(16)), letter, font=kit.font("card_bold", 22),
@@ -151,8 +170,9 @@ def draw(content: dict, layout: str, kit) -> list:
     gap = kit.u(20)
     cols = 2
     box_w = (width - gap) / cols
-    box_h = kit.u(190) if layout == "true_false" else kit.u(150)
     style = "big" if layout == "true_false" else "box"
+    box_h = max(option_height(kit, text, style, box_w, kit.u(190) if layout == "true_false" else kit.u(150))
+                for text in options) if options else 0
     for i, text in enumerate(options):
         x, row_y = (i % cols) * (box_w + gap), y + (i // cols) * (box_h + gap)
         pieces.append(piece(f"option-{i}", option_box(kit, text, LETTERS[i], box_w, box_h, False, style), x, row_y))
@@ -166,7 +186,7 @@ def draw_list(content: dict, options: list[str], right: int | None, kit) -> list
     width, pad = kit.width, kit.u(PAD)
     inner = width - 2 * pad
     block = question_block(kit, content, inner, 38, "card_bold")
-    row_h, gap = kit.u(78), kit.u(14)
+    row_h, gap = max([option_height(kit, text, "row", inner, kit.u(78)) for text in options] or [0]), kit.u(14)
     y = pad
     parts = []
     if block:

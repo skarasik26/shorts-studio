@@ -16,7 +16,7 @@ from app.cards import animated, piece
 NAME = "Before/after edit"
 DESCRIPTION = "Writing being improved: the old text struck out, the new text highlighted, and a stamp."
 FIELDS = [
-    {"key": "title", "label": "Document name (optional)", "kind": "text", "placeholder": "Cover letter · draft 2"},
+    {"key": "title", "label": "Document name (optional)", "kind": "text", "placeholder": "Cover letter v2"},
     {"key": "intro", "label": "Opening that stays the same (optional)", "kind": "text",
      "placeholder": "Dear Hiring Manager,"},
     {"key": "before", "label": "Before", "kind": "text", "placeholder": "I am extremely passionate and"},
@@ -26,9 +26,9 @@ FIELDS = [
 LAYOUTS = [("inline", "Inline (strike-through)"), ("side", "Side by side"), ("swipe", "Swipe")]
 ENTRANCE = "fade"
 ENTRANCES = ("fade", "slide-up", "wipe")
-SAMPLE = {"title": "Cover letter · draft 2", "intro": "Dear Hiring Manager,",
-          "before": "I am extremely passionate and",
-          "after": "I built three apps used by 2,000 students last year.", "stamp": "Still sounds like you"}
+SAMPLE = {"title": "Cover letter v2", "intro": "Dear Hiring Manager,",
+          "before": "I am so passionate",
+          "after": "I built 3 apps used by 2,000 students.", "stamp": "Still sounds like you"}
 
 LAYOUT_SAMPLES = {"side": {"title": "", "intro": "", "before": "Make it better", "after": "Cut it to 3 bullets",
                            "stamp": "Clear ask"}}
@@ -57,7 +57,7 @@ def elements(content: dict, layout: str) -> list[tuple[str, str]]:
 
 
 def text_lines(kit, text: str, width: float, size: float = TEXT) -> list[str]:
-    return [kit.shorten(l, "card", size, width) for l in kit.wrap(text, "card", size, width)[:4]] if text else []
+    return [kit.shorten(l, "card", size, width) for l in kit.first_lines(text, "card", size, width, 4)] if text else []
 
 
 def write(kit, draw, lines: list[str], x: float, top: float, color, size: float = TEXT,
@@ -82,13 +82,15 @@ def write(kit, draw, lines: list[str], x: float, top: float, color, size: float 
 def doc_head(kit, draw, content: dict, width: float, tag=None) -> float:
     """The document's name (small, muted) and its unchanged opening. Returns where the body starts."""
     pad, y = kit.u(PAD), kit.u(PAD) * 0.8
+    head = max(kit.u(46), kit.px("card", 22) * 1.3)   # the name's row: taller when its text is held at the minimum
+    tag_w = kit.length(tag[0], "card_bold", 22) + kit.u(16) if tag else 0
     if content["title"]:
-        title = kit.shorten(content["title"], "card", 22, width - 2 * pad - kit.u(120))
-        kit.text(draw, pad, y + kit.u(20), title, "card", 22, kit.color("muted"))
+        title = kit.shorten(content["title"], "card", 22, width - 2 * pad - max(kit.u(120), tag_w))
+        kit.text(draw, pad, y + head / 2 + kit.cap_height("card", 22) / 2 - kit.u(4), title, "card", 22, kit.color("muted"))
     if tag:  # ("AFTER", color) in the top-right corner
-        draw.text((width - pad, y + kit.u(12)), tag[0], font=kit.font("card_bold", 22), fill=tag[1], anchor="rm")
+        draw.text((width - pad, y + head / 2 - kit.u(4)), tag[0], font=kit.font("card_bold", 22), fill=tag[1], anchor="rm")
     if content["title"] or tag:
-        y += kit.u(46)
+        y += head
     if content["intro"]:
         y = write(kit, draw, text_lines(kit, content["intro"], width - 2 * pad), pad, y, kit.color("text"))
     return y + kit.u(4)
@@ -106,7 +108,8 @@ def placeholder_lines(kit, draw, width: float, top: float) -> float:
 
 def stamp(kit, text: str):
     """The accent pill that lands on the document's corner."""
-    size, height = 30, kit.u(70)
+    size = 30
+    height = max(kit.u(70), kit.px("card_bold", size) * 1.45)
     text = kit.shorten(text, "card_bold", size, kit.width * 0.9 - kit.u(64))
     width = kit.length(text, "card_bold", size) + kit.u(64)
     tile = kit.box(width, height, height / 2, fill=kit.color("accent"))

@@ -1,6 +1,6 @@
 """Fixes from the review of the first real render (2026-12-03): readable cards and the 3-second rule.
 
-- Card text is never smaller than 44 px on the 1080-wide video, for every card type and layout, in every
+- Card text is never smaller than 44 px on the 1080-wide video (since 2026-12-05: capital letters 44 px tall), for every card type and layout, in every
   kind of card area (Hook/Outro, under a section name, under a "#N" title), and no card has to be
   shrunk below that. Cards are drawn bigger than their written size and centered between header and captions.
 - Text on an accent-colored chat bubble (or any accent/success fill) is readable in every theme.
@@ -17,7 +17,7 @@ import pytest
 
 from app import autoproduce, cards, motion, render
 from app.cards import chat
-from app.drawing import MIN_TEXT, Kit, contrast
+from app.drawing import MIN_TEXT, Kit, cap_height, contrast
 from app.render import make_timeline
 from tests.test_autoproduce import plan, refusals, section_of
 from tests.test_cards import card, every_type_and_layout, sample_for, scene_of, section
@@ -39,11 +39,15 @@ CARD_LAYERS = ("background", "top_bar", "header", "captions")
 # ---------- Readable cards ----------
 
 def test_the_kit_never_draws_card_text_below_the_minimum():
+    """The minimum is measured on the letters (review of 2026-12-05): capitals at least 44 px tall, which
+    takes a ~61 px font. (It used to be a 44 px font, whose capitals are only 32 px tall.)"""
     kit = Kit(800, 0.5, render.load_theme()["colors"])
-    assert kit.px("card", 20) == MIN_TEXT == 44
+    assert MIN_TEXT == 44
+    for kind in ("card", "card_bold", "title", "code"):
+        assert cap_height(kind, kit.px(kind, 20)) >= MIN_TEXT > cap_height(kind, kit.px(kind, 20) - 1), kind
     assert kit.px("icon", 20) == 10            # icons aren't text: they keep their scaled size
     kit.font("card_bold", 20)
-    assert kit.smallest == MIN_TEXT
+    assert kit.shortest_caps >= MIN_TEXT and kit.smallest == kit.px("card_bold", 20)
 
 
 @pytest.mark.parametrize("type_id,layout", list(every_type_and_layout()))
@@ -245,3 +249,135 @@ def test_a_video_that_does_not_open_on_a_hook_is_flagged():
     sec = section("#1 Coding", [card("code")])
     problems = render.opening_problems(make_timeline([sec], settings()))
     assert problems and "not a hook" in problems[0]
+
+
+# ---------- Review of the podcast render (2026-12-05) ----------
+# 1. A card's box never shows up empty: it comes in with its first part and hugs what's in it so far.
+# 2. Text is checked by what the eye sees: capitals at least 44 px tall, and none of it cut short ("…").
+# 3. A card on screen by itself is drawn big and centered; what's showing is always centered.
+
+def drawn_box(s, t):
+    return s.frame(t, skip=CARD_LAYERS).getchannel("A").getbbox()
+
+
+@pytest.mark.parametrize("type_id,layout", list(every_type_and_layout()))
+def test_capitals_are_44px_tall_and_nothing_is_cut_in_every_card_area(type_id, layout):
+    for name, header in HEADERS:
+        s = scene_of([section(name, [card(type_id, layout, content=sample_for(type_id, layout))])], header)
+        _, width, _, drawn = s.card_rooms(s.timeline["sections"][0])
+        for timed, _, _, allowed in drawn:
+            assert cards.letter_height(timed["card"], width, allowed, s.colors) >= MIN_TEXT, name
+            assert cards.cut_text(timed["card"], width, allowed, s.colors) == [], name
+
+
+def test_text_cut_short_does_not_count_as_fitting():
+    long_line = {"file": "", "code": ["result = compute_the_average_of(my_numbers)"], "badge": "", "before": []}
+    s = scene_of([section("Studying", [card("code", "editor", content=long_line)])], "named")
+    _, width, room, drawn = s.card_rooms(s.timeline["sections"][0])
+    c = drawn[0][0]["card"]
+    assert cards.cut_text(c, width, room, s.colors) == [long_line["code"][0]]
+    assert not cards.fits(c, width, room, s.colors)   # so autoproduce refuses it
+
+
+def test_a_card_box_hugs_the_parts_shown_so_far_and_is_never_empty():
+    content = {"heading": "Audio Overview", "bullets": ["Two AI hosts", "Your key ideas", "On a walk"], "icons": []}
+    script = "Then press Audio Overview.|It makes two AI hosts,|who talk through your key ideas.|So review on a walk."
+    s = scene_of([section("Studying", [card("bullets", "dots", content=content)], script=script, end=12.0)], "named")
+    sec = s.timeline["sections"][0]
+    times = sec["cards"][0]["times"]
+    assert drawn_box(s, times["heading"] - 0.05) is None            # nothing at all before the first part
+    heading_only = drawn_box(s, times["bullet-0"] - 0.05)
+    everything = drawn_box(s, min(sec["beats"] + [sec["end"] - 0.4]) - 0.05)
+    # With only its heading, the panel is a short box around it, not the full-size panel.
+    assert heading_only[3] - heading_only[1] < 0.5 * (everything[3] - everything[1])
+    # The panel is drawn shorter, never squashed: same width, same corners.
+    assert heading_only[2] - heading_only[0] == everything[2] - everything[0]
+
+
+def test_the_call_to_action_arrives_with_its_headline():
+    content = {"icon": "bookmark", "headline": "Save this", "subline": ""}
+    for layout in ("banner", "centered"):
+        c = card("cta", layout, content=content)
+        assert [key for key, _ in cards.card_elements(c)] == ["headline"]   # the icon is part of it
+        script = "Try it with your next test.|Start with one chapter.|Save this so you have it later."
+        s = scene_of([section("Outro", [c], script=script, end=8.0)], "named")
+        sec = s.timeline["sections"][0]
+        said = next(w["start"] for w in sec["words"] if w["word"] == "Save")
+        assert abs(sec["cards"][0]["times"]["headline"] - (said - cards.CUE_LEAD)) < 1e-6
+        assert drawn_box(s, said - cards.CUE_LEAD - 0.05) is None          # no box with only an icon before it
+    # With no headline, the icon is its own part.
+    lone = card("cta", "centered", content={"icon": "bookmark", "headline": "", "subline": ""})
+    assert [key for key, _ in cards.card_elements(lone)] == ["icon"]
+
+
+def test_a_card_alone_is_drawn_big_and_centered_then_shrinks_into_the_stack():
+    first = card("bullets", "dots", content={"heading": "", "bullets": ["Make a notebook", "Add your slides"], "icons": []})
+    second = card("icongrid", "grid", content={"heading": "", "items": [
+        {"icon": "file-text", "label": "A PDF"}, {"icon": "file", "label": "Google Doc"},
+        {"icon": "circle-play", "label": "YouTube"}, {"icon": "globe", "label": "Website"}]})
+    script = "First, make a notebook.|Then add your slides.|A PDF,|a Google Doc,|YouTube,|or a website."
+    s = scene_of([section("Studying", [first, second], script=script, end=14.0)], "named")
+    sec = s.timeline["sections"][0]
+    area = s.card_layout(sec)["area"]
+    t_alone = min(sec["cards"][1]["times"].values()) - 0.05
+    alone = drawn_box(s, t_alone)
+    # Centered in the card area while it's alone (not stuck at the top with the middle empty).
+    above, below = alone[1] - area[1], area[3] - alone[3]
+    assert abs(above - below) <= 8, (above, below)
+    # Drawn bigger alone than once the second card shares the space.
+    layout = s.card_layout(sec)
+    assert layout["cards"][0]["ratio"] < 0.95
+    stacked = render.card_state(layout, 0, sec["end"] - 0.5)
+    assert stacked["alone"] == pytest.approx(0.0) and render.card_state(layout, 0, t_alone)["alone"] == 1.0
+    # Both end up stacked inside the area, without overlapping.
+    _, placed = s.placed_cards(sec)
+    (_, top_pieces, top_y), (_, bottom_pieces, bottom_y) = placed
+    assert top_y + cards.pieces_box(top_pieces)[3] <= bottom_y + cards.pieces_box(bottom_pieces)[1]
+
+
+def test_layout_changes_glide_instead_of_jumping():
+    first = card("bullets", "dots", content={"heading": "", "bullets": ["Make a notebook", "Add your slides"], "icons": []})
+    second = card("quiz", "list", content={"label": "", "question": "Which came first?",
+                                           "options": ["Printing press", "Steam engine"], "answer": "1"})
+    script = "First, make a notebook.|Then add your slides.|Which came first?|The printing press,|or the steam engine?"
+    s = scene_of([section("Studying", [first, second], script=script, end=14.0)], "named")
+    sec = s.timeline["sections"][0]
+    layout = s.card_layout(sec)
+    change = min(sec["cards"][1]["times"].values())
+    ys = [render.card_state(layout, 0, change + k * render.LAYOUT_MOVE / 6)["offset"]["shared"][1] for k in range(7)]
+    steps = np.abs(np.diff(ys))
+    assert steps.max() < 0.75 * abs(ys[-1] - ys[0]), ys     # no single jump covers the whole move
+
+
+SOURCES = {"heading": "", "items": [{"icon": "file-text", "label": "A PDF"}, {"icon": "file", "label": "Google Doc"},
+                                   {"icon": "circle-play", "label": "YouTube video"}]}
+STEPS = {"heading": "", "bullets": ["Make a notebook", "Slides from your biology class"], "icons": []}
+
+
+def test_two_cards_split_the_space_so_both_stay_readable():
+    """Sharing the space in proportion to full heights can leave one card too short for readable text;
+    then it gets the height it needs and the other card the rest."""
+    grid = {"heading": "", "items": [{"icon": "file", "label": label} for label in ("PDF", "Doc", "Website", "Video")]}
+    s = scene_of([section("Studying", [card("bullets", "dots", content=STEPS),
+                                       card("icongrid", "grid", content=grid)])], "named")
+    _, width, room, drawn = s.card_rooms(s.timeline["sections"][0])
+    need = cards.least_height(drawn[0][0]["card"], width, s.colors)
+    full = [cards.prepare(timed["card"], width, room, s.colors)[1] for timed, *_ in drawn]
+    assert int((room - render.CARD_STACK_GAP) * full[0] / sum(full)) < need   # a plain split was too tight
+    for timed, _, _, allowed in drawn:
+        assert cards.fits(timed["card"], width, allowed, s.colors), timed["card"]["type"]
+
+
+def test_an_auto_layout_that_would_be_unreadable_is_switched():
+    """A 2×2 grid of long labels next to a list can't be readable; on Auto, the grid becomes a list."""
+    grid = card("icongrid", "auto", content=SOURCES)
+    grid["auto_layout"] = "grid"            # what Auto picked from the history of recent videos
+    s = scene_of([section("Studying", [card("bullets", "dots", content=STEPS), grid])], "named")
+    sec = s.timeline["sections"][0]
+    assert cards.used_layout(sec["cards"][1]["card"]) != "grid"
+    assert s.too_small(sec) == []
+    # A layout you picked yourself is left alone (autoproduce refuses plans like that instead).
+    s = scene_of([section("Studying", [card("bullets", "dots", content=STEPS),
+                                       card("icongrid", "grid", content=SOURCES)])], "named")
+    sec = s.timeline["sections"][0]
+    assert cards.used_layout(sec["cards"][1]["card"]) == "grid" and s.too_small(sec)
