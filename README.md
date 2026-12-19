@@ -6,7 +6,7 @@ Everything runs on your machine. There are no paid APIs and no accounts, nothing
 
 It produces every video on [@prompology](https://www.youtube.com/@prompology) ([TikTok](https://www.tiktok.com/@prompology)), a channel with practical tips for using AI tools well.
 
-<!-- TODO: add a GIF or screenshot of a finished video here, e.g. ![Demo](docs/demo.gif) -->
+<img src="docs/demo.gif" width="270" alt="Demo of a Shorts Studio video">
 
 ## What it does
 
