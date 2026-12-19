@@ -7,7 +7,7 @@ description: Make ready-to-record Shorts Studio projects ("make 5 videos", "make
 
 Sean only reads the script. You pick the topics, write the scripts, fill in every card, and leave
 ready-to-record projects. The app has no AI: you do the research and writing here, and
-`app/autoproduce.py` checks and builds what you write. Sean is new to Python: report in plain English.
+`app/autoproduce.py` checks and builds what you write. Report in plain English.
 
 Default batch: 5 videos, unless Sean asks for another number or a specific topic.
 No approval stop: Sean deletes any project he doesn't like.

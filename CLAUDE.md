@@ -2,9 +2,7 @@
 
 Local Mac app for vertical short videos in Sean's own voice. See [PLAN.md](PLAN.md) for the architecture and milestones.
 
-## Working with Sean
-- Sean is new to Python. Explain decisions and results in plain English, without jargon.
-  When a technical term is needed, define it in one short phrase.
+## Workflow
 - Work one milestone at a time, in PLAN.md order.
 
 ## Rules

@@ -4,8 +4,7 @@
 Sean wants a local Mac app for making vertical short videos (1080x1920) narrated in his own voice:
 write a sectioned script → record each section with a teleprompter → the app cleans the audio, adds
 royalty-free music, and renders an MP4 with animated section titles and word-by-word captions.
-He uploads the videos himself. The repo is empty apart from `.gitignore`. Sean is new to Python, so
-the code favors few moving parts and plain names, and each milestone can be checked without reading code.
+He uploads the videos himself. The repo is empty apart from `.gitignore`. The code favors few moving parts and plain names, and each milestone can be checked without reading code.
 
 Decisions made with Sean:
 - Runs in **its own app window** (pywebview). The same app can also open in a browser tab as a fallback.
